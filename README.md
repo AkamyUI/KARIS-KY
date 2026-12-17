@@ -297,4 +297,8 @@ cargo llvm-cov --features testutils --fail-under-lines 95 --summary-only -p kari
 
 ## Contributing
 
-MIT
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor guide:
+toolchain setup, local stack, test commands, drift gates, branch conventions,
+and issue taxonomy.
+
+This project is released under the MIT license.
