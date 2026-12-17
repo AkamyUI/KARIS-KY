@@ -4,8 +4,8 @@
   "description": "OpenAPI schema conformance tests for karis-ky API",
   "private": true,
   "scripts": {
-    "test": "node --test tests/openapi.test.js",
-    "test:a11y": "node --test tests/frontend-accessibility.test.js"
+    "test": "node --test tests/openapi.test.js tests/events.test.js",
+    "test:events": "node --test tests/events.test.js"
   },
   "dependencies": {
     "ajv": "^8.17.1",
