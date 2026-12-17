@@ -29,7 +29,18 @@
       h1 { margin-top: 0; }
       .pill { display: inline-block; padding: 0.35rem 0.75rem; border-radius: 999px; background: #1aa981; color: #07111f; font-size: 0.9rem; }
       #status { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); }
+      #escrow-dashboard { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); }
+      #escrow-dashboard dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }
+      #escrow-dashboard dt { opacity: 0.75; }
+      #escrow-dashboard dd { margin: 0; }
+      #funding-progress { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: rgba(255,255,255,0.06); }
+      #funding-progress progress { width: 100%; height: 0.9rem; }
+      #claim-controls { margin-top: 1rem; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+      #claim-button { padding: 0.6rem 1.1rem; border-radius: 10px; border: 1px solid #1aa981; background: #1aa981; color: #07111f; font-weight: 600; cursor: pointer; }
+      #claim-button:disabled { opacity: 0.5; cursor: not-allowed; }
+      #claim-result { margin-top: 0.75rem; }
       #freeze-status { margin-top: 1rem; }
+=======
       .freeze-alert, .freeze-clear { padding: 1rem; border-radius: 12px; }
       .freeze-alert p { margin-bottom: 0; }
       .legal-hold { background: rgba(190, 48, 48, 0.24); border: 1px solid #e66c6c; }
@@ -44,7 +55,28 @@
       <h1>karis-ky frontend connected to backend</h1>
       <p>This page is served from the frontend layer while the contract intelligence lives in a separate backend API.</p>
       <div id="status" role="status" aria-live="polite" aria-atomic="true">Loading backend status…</div>
+      <section id="escrow-dashboard" data-testid="escrow-dashboard" aria-label="Escrow dashboard">
+        <h2>Escrow dashboard</h2>
+        <dl>
+          <dt>Escrow</dt>
+          <dd id="escrow-id" data-testid="escrow-id">—</dd>
+          <dt>Status</dt>
+          <dd id="escrow-state" data-testid="escrow-state">—</dd>
+          <dt>Amount</dt>
+          <dd id="escrow-amount" data-testid="escrow-amount">—</dd>
+        </dl>
+      </section>
+      <section id="funding-progress" data-testid="funding-progress" aria-label="Funding progress">
+        <h2>Funding progress</h2>
+        <progress id="funding-progress-bar" data-testid="funding-progress-bar" max="100" value="0"></progress>
+        <p id="funding-progress-label" data-testid="funding-progress-label" role="status" aria-live="polite">0% funded</p>
+      </section>
+      <section id="claim-controls" data-testid="claim-controls" aria-label="Claim flow">
+        <h2>Claim</h2>
+        <button id="claim-button" data-testid="claim-button" type="button" disabled>Claim with mock wallet</button>
+        <p id="claim-result" data-testid="claim-result" role="status" aria-live="polite"></p>
+      </section>
     </main>
-    <script src="./app.js"></script>
+    <script type="module" src="./app.js"></script>
   </body>
 </html>

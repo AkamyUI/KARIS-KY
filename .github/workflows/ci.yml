@@ -28,31 +28,22 @@ jobs:
       - name: Cache SDK node_modules
         uses: actions/cache@v4
         with:
-          path: |
-            sdk/node_modules
-            sdk-ts/node_modules
-          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk/package-lock.json', 'sdk-ts/package-lock.json') }}
+          path: sdk-ts/node_modules
+          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk-ts/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-sdk-node-
 
-      - name: Install and validate SDKs
+      - name: Install and validate SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          for dir in sdk sdk-ts; do
-            if [ ! -d "$dir" ]; then
-              echo "Skipping missing SDK project: $dir"
-              continue
-            fi
-
-            echo "==> Validating $dir"
-            cd "$dir"
-            npm ci
-            npx tsc --noEmit
-            npm test -- --runInBand --passWithNoTests
-            cd ..
-          done
+          echo "==> Validating sdk-ts"
+          cd sdk-ts
+          npm ci
+          npx tsc --noEmit
+          npm test -- --runInBand --passWithNoTests
+          cd ..
 
   backup-tooling-test:
     runs-on: ubuntu-latest
@@ -403,6 +394,17 @@ jobs:
             --client sdk-ts/src/client.ts \
             --types sdk-ts/src/types.ts
 
+      - name: Check generated SDK client drift
+        # Regenerates the typed client surface from spec.json and fails if the
+        # committed generated files differ, proving spec and client are in sync.
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src
+          if ! git diff --exit-code -- sdk-ts/src/generated; then
+            echo "::error::Generated SDK client is out of date. Run 'python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src' and commit the result."
+            exit 1
+          fi
+
       - name: Upload contract spec artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -418,6 +420,124 @@ jobs:
         run: |
           SPEC_VERSION="v$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)"
           echo "SPEC_VERSION=${SPEC_VERSION}" >> $GITHUB_ENV
+
+  # ---------------------------------------------------------------------------
+  # Frontend toolchain parity: type check, lint, format verification
+  # ---------------------------------------------------------------------------
+  frontend-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Type check frontend
+        run: npm run typecheck --prefix frontend
+
+      - name: Lint frontend
+        run: npm run lint --prefix frontend
+
+      - name: Verify frontend formatting
+        run: npm run format:check --prefix frontend
+
+      - name: Build frontend
+        run: npm run build --prefix frontend
+
+  # ---------------------------------------------------------------------------
+  # Frontend end-to-end smoke suite
+  # ---------------------------------------------------------------------------
+  #
+  # Runs the Playwright smoke suite against the local stack (chain mode) or
+  # against recorded event fixtures (fixture mode) when no chain is available.
+  # The selected mode is reported in the job summary; screenshots and traces
+  # are uploaded on failure for triage.
+  frontend-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Install Playwright browsers
+        run: npx --prefix frontend playwright install --with-deps chromium
+
+      - name: Select smoke mode
+        id: mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -x scripts/local-env.sh ] && command -v stellar >/dev/null 2>&1; then
+            MODE=chain
+          else
+            MODE=fixture
+          fi
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Frontend smoke suite"
+            echo ""
+            echo "- Mode: **${MODE}**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Boot local stack (chain mode)
+        if: steps.mode.outputs.mode == 'chain'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/local-env.sh &
+          echo $! > /tmp/local-env.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+              echo "Local stack is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Local stack did not become healthy in time"
+          exit 1
+
+      - name: Run Playwright smoke suite
+        shell: bash
+        env:
+          SMOKE_MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          set -euo pipefail
+          npm run test:smoke --prefix frontend -- --mode "${SMOKE_MODE}"
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-smoke-artifacts-${{ steps.mode.outputs.mode }}
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Stop local stack
+        if: always() && steps.mode.outputs.mode == 'chain'
+        shell: bash
+        run: |
+          if [ -f /tmp/local-env.pid ]; then
+            kill "$(cat /tmp/local-env.pid)" || true
+          fi
 
   # ---------------------------------------------------------------------------
   # Nightly fuzzing
