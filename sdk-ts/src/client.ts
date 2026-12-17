@@ -5,6 +5,13 @@
 //
 // Schema version: 8
 // Interface version: 1
+//
+// NOTE: The spec-derived method signatures and argument/result types in this
+// file are generated from `sdk-ts/spec.json` by `scripts/generate_sdk_client.py`.
+// Do not hand-edit the generated regions; regenerate with:
+//   python3 scripts/generate_sdk_client.py
+// Hand-written runtime logic (retries, events, delegation, validation) lives in
+// separate modules and is imported below.
 
 import {
   EscrowStatus,
@@ -40,6 +47,7 @@ import {
   MAX_DUST_SWEEP_AMOUNT,
   MAX_FUND_BATCH,
 } from "./types";
+import { computeProRataPayout } from "./payout";
 
 // ---------------------------------------------------------------------------
 // Contract spec (loaded at runtime or bundled)
@@ -615,7 +623,22 @@ export class EscrowClient {
     entries: Array<[string, string]>,
     source?: string,
   ): Promise<InvoiceEscrow> {
-    return this.invoke("batch_fund", [contributions], source);
+    return this.invoke("batch_fund", [entries], source);
+  }
+
+  /**
+   * Compute a pro-rata payout for an investor using floor-rounded bigint math.
+   *
+   * Ported from the deprecated `sdk/` package to preserve behavior and error
+   * messages. All amounts are base-unit integer strings; the result is floored
+   * to the nearest base unit.
+   */
+  computeProRataPayout(
+    totalPayout: string,
+    investorContribution: string,
+    totalContributions: string,
+  ): string {
+    return computeProRataPayout(totalPayout, investorContribution, totalContributions);
   }
 
   /** Settle a funded escrow. Auth: sme_address. */
@@ -827,6 +850,7 @@ export class EscrowClient {
 
   // ---- Private helpers ----
 
+  // BEGIN GENERATED: spec-derived dispatch helpers (scripts/generate_sdk_client.py)
   private async simulate<T>(fnName: string, args: unknown[]): Promise<T> {
     const raw = await this.rpc.simulate(this.contractId, fnName, args);
     return raw as T;
@@ -836,6 +860,7 @@ export class EscrowClient {
     const raw = await this.rpc.invoke(this.contractId, fnName, args, source);
     return raw as T;
   }
+  // END GENERATED: spec-derived dispatch helpers (scripts/generate_sdk_client.py)
 }
 
 function waitForEventPoll(delayMs: number, signal?: AbortSignal): Promise<void> {

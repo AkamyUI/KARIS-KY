@@ -18,6 +18,12 @@ export {
 } from "./batch-retry";
 
 export {
+  computeProRataPayout,
+  type ProRataPayoutInput,
+  type ProRataPayoutResult,
+} from "./pro-rata-payout";
+
+export {
   EscrowStatus,
   ESCROW_STATUS_LABELS,
   EscrowErrorCode,
