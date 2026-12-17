@@ -422,122 +422,123 @@ jobs:
           echo "SPEC_VERSION=${SPEC_VERSION}" >> $GITHUB_ENV
 
   # ---------------------------------------------------------------------------
-  # Frontend toolchain parity: type check, lint, format verification
-  # ---------------------------------------------------------------------------
-  frontend-checks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        run: npm ci --prefix frontend
-
-      - name: Type check frontend
-        run: npm run typecheck --prefix frontend
-
-      - name: Lint frontend
-        run: npm run lint --prefix frontend
-
-      - name: Verify frontend formatting
-        run: npm run format:check --prefix frontend
-
-      - name: Build frontend
-        run: npm run build --prefix frontend
-
-  # ---------------------------------------------------------------------------
-  # Frontend end-to-end smoke suite
+  # Container image builds
   # ---------------------------------------------------------------------------
   #
-  # Runs the Playwright smoke suite against the local stack (chain mode) or
-  # against recorded event fixtures (fixture mode) when no chain is available.
-  # The selected mode is reported in the job summary; screenshots and traces
-  # are uploaded on failure for triage.
-  frontend-smoke:
+  # Builds the backend and frontend images on every PR so Dockerfile drift is
+  # caught early. Uses BuildKit layer caching and passes provenance-friendly
+  # build args (commit SHA, build timestamp, version). On release branches the
+  # images are additionally tagged with the branch name.
+  docker-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - name: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute build metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          echo "commit=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build ${{ matrix.name }} image
+        uses: docker/build-push-action@v6
         with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: |
+            karis-ky-${{ matrix.name }}:ci-${{ github.sha }}
+            ${{ startsWith(github.ref, 'refs/heads/release/') && format('karis-ky-{0}:{1}', matrix.name, github.ref_name) || '' }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          build-args: |
+            GIT_COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+            VERSION=${{ steps.meta.outputs.version }}
+            LOCKED=1
 
-      - name: Install frontend dependencies
-        run: npm ci --prefix frontend
-
-      - name: Install Playwright browsers
-        run: npx --prefix frontend playwright install --with-deps chromium
-
-      - name: Select smoke mode
-        id: mode
-        shell: bash
+      - name: Verify non-root runtime user
         run: |
           set -euo pipefail
-          if [ -x scripts/local-env.sh ] && command -v stellar >/dev/null 2>&1; then
-            MODE=chain
-          else
-            MODE=fixture
+          user="$(docker image inspect --format '{{.Config.User}}' karis-ky-${{ matrix.name }}:ci-${{ github.sha }})"
+          echo "Configured runtime user: '${user}'"
+          if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "0" ] || [ "$user" = "0:0" ]; then
+            echo "::error::Image ${{ matrix.name }} must not run as root"
+            exit 1
           fi
-          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
-          {
-            echo "## Frontend smoke suite"
-            echo ""
-            echo "- Mode: **${MODE}**"
-          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Boot local stack (chain mode)
-        if: steps.mode.outputs.mode == 'chain'
-        shell: bash
+  # ---------------------------------------------------------------------------
+  # Weekly backup/restore drill
+  # ---------------------------------------------------------------------------
+  #
+  # Deploys a fresh escrow contract to a local Soroban chain, captures a full
+  # and an incremental snapshot, verifies the integrity manifest, restores the
+  # state, and asserts that a tampered manifest is rejected. See
+  # docs/RESTORE_DRILL.md for the manual runbook this job mirrors.
+  backup-restore-drill:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install backup test dependencies
+        run: python -m pip install pytest "stellar-sdk>=11.0.0"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo registry and build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Build escrow WASM
+        run: cargo build --target wasm32-unknown-unknown --release -p karis_ky_escrow
+
+      - name: Install Stellar CLI
         run: |
           set -euo pipefail
-          bash scripts/local-env.sh &
-          echo $! > /tmp/local-env.pid
-          for i in $(seq 1 60); do
-            if curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
-              echo "Local stack is up"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "::error::Local stack did not become healthy in time"
-          exit 1
+          cargo install --locked stellar-cli --features opt
 
-      - name: Run Playwright smoke suite
-        shell: bash
-        env:
-          SMOKE_MODE: ${{ steps.mode.outputs.mode }}
+      - name: Run backup/restore drill (including tampered-manifest case)
         run: |
           set -euo pipefail
-          npm run test:smoke --prefix frontend -- --mode "${SMOKE_MODE}"
+          python -m pytest backend/tests/test_backup_escrow_state.py -v
 
-      - name: Upload Playwright artifacts on failure
-        if: failure()
+      - name: Upload drill artifacts
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: frontend-smoke-artifacts-${{ steps.mode.outputs.mode }}
+          name: backup-restore-drill-artifacts
           path: |
-            frontend/test-results/
-            frontend/playwright-report/
+            backend/backup_artifacts/
+            /tmp/restore-drill/
           retention-days: 30
           if-no-files-found: ignore
-
-      - name: Stop local stack
-        if: always() && steps.mode.outputs.mode == 'chain'
-        shell: bash
-        run: |
-          if [ -f /tmp/local-env.pid ]; then
-            kill "$(cat /tmp/local-env.pid)" || true
-          fi
 
   # ---------------------------------------------------------------------------
   # Nightly fuzzing

@@ -1,26 +1,105 @@
+import base64
 import json
 import logging
-import os
 import re
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-HOST = "127.0.0.1"
-PORT = 8000
-DEFAULT_ALLOWED_ORIGINS = {"http://127.0.0.1:5500", "http://localhost:5500"}
-ALLOWED_ORIGINS = {
-    origin.strip()
-    for origin in os.environ.get(
-        "ALLOWED_ORIGINS", ",".join(DEFAULT_ALLOWED_ORIGINS)
-    ).split(",")
-    if origin.strip()
-}
-CONTRACT_ID_PATTERN = re.compile(r"^C[A-Z2-7]{55}$")
+from backend.config import CONTRACT_ID_PATTERN, load_config
+
+CONFIG = load_config()
+HOST = CONFIG.host
+PORT = CONFIG.port
+ALLOWED_ORIGINS = CONFIG.allowed_origins
 SPEC_PATH = Path(__file__).resolve().parent.parent / "sdk-ts" / "spec.json"
 with SPEC_PATH.open(encoding="utf-8") as spec_file:
     ENTRYPOINTS = [entrypoint["name"] for entrypoint in json.load(spec_file)["entrypoints"]]
+
+# Cursor pagination contract (see backend/README.md):
+# - Cursors are opaque base64url-encoded JSON objects without padding.
+# - Ordering is descending by (ledger, tx_index, event_index) for history and
+#   descending by (ledger, tx_index) for aggregates; the cursor stores the last
+#   returned tuple and the next page resumes strictly after it.
+# - Ties are broken by the full tuple, so concurrent writes never reorder or
+#   duplicate already-returned entries.
+CURSOR_VERSION = 1
+DEFAULT_PAGE_LIMIT = 20
+MAX_PAGE_LIMIT = 100
+
+
+def encode_cursor(payload):
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_cursor(token):
+    if not isinstance(token, str) or not token:
+        raise ValueError("cursor must be a non-empty string")
+    padded = token + "=" * (-len(token) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception as error:
+        raise ValueError("cursor is not a valid opaque token") from error
+    if not isinstance(payload, dict) or payload.get("v") != CURSOR_VERSION:
+        raise ValueError("unsupported cursor version")
+    return payload
+
+
+def _parse_limit(query):
+    raw = query.get("limit", [str(DEFAULT_PAGE_LIMIT)])[0]
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("limit must be an integer")
+    if limit < 1 or limit > MAX_PAGE_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_PAGE_LIMIT}")
+    return limit
+
+
+def _paginate(records, cursor_key, query):
+    """Apply the shared cursor pagination convention to a descending record list."""
+    limit = _parse_limit(query)
+    cursor_token = query.get("cursor", [None])[0]
+    start = 0
+    if cursor_token is not None:
+        cursor = decode_cursor(cursor_token)
+        if cursor.get("k") != cursor_key:
+            raise ValueError("cursor does not match this endpoint")
+        anchor = tuple(cursor.get("p", []))
+        for index, record in enumerate(records):
+            if tuple(record["_key"]) < anchor:
+                start = index
+                break
+        else:
+            start = len(records)
+    page = records[start:start + limit]
+    next_cursor = None
+    if start + limit < len(records) and page:
+        next_cursor = encode_cursor({
+            "v": CURSOR_VERSION,
+            "k": cursor_key,
+            "p": list(page[-1]["_key"]),
+        })
+    return page, next_cursor
+
+
+def _read_investor_history(contract_id, investor, cursor=None, limit=DEFAULT_PAGE_LIMIT):
+    """Single-read paginated history getter aligned with the contract-side getter."""
+    from stellar_sdk import Keypair
+    from stellar_sdk.contract import ContractClient
+
+    source = Keypair.random().public_key
+    client = ContractClient(
+        contract_id, CONFIG.soroban_rpc_url, CONFIG.soroban_network_passphrase
+    )
+    args = [investor]
+    if cursor is not None:
+        args.append(cursor)
+    args.append(limit)
+    return client.invoke("get_investor_history", args, source=source)
 
 
 def _log_escrow_summary(contract_id, status):
@@ -45,15 +124,13 @@ def _log_escrow_summary(contract_id, status):
 
 
 def _read_escrow_summary(contract_id):
-    from stellar_sdk import Keypair, Network
+    from stellar_sdk import Keypair
     from stellar_sdk.contract import ContractClient
 
-    rpc_url = os.environ.get("SOROBAN_RPC_URL", "https://soroban-testnet.stellar.org")
-    network_passphrase = os.environ.get(
-        "SOROBAN_NETWORK_PASSPHRASE", Network.TESTNET_NETWORK_PASSPHRASE
-    )
     source = Keypair.random().public_key
-    client = ContractClient(contract_id, rpc_url, network_passphrase)
+    client = ContractClient(
+        contract_id, CONFIG.soroban_rpc_url, CONFIG.soroban_network_passphrase
+    )
     return client.invoke("get_escrow_summary", [], source=source)
 
 
@@ -93,7 +170,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        split = urlsplit(self.path)
+        path = split.path
+        query = parse_qs(split.query)
         if path == "/api/health":
             self._send_json(200, {
                 "status": "ok",
@@ -119,6 +198,66 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 summary = _read_escrow_summary(contract_id)
                 self._send_json(200, {"contractId": contract_id, "summary": summary})
+            except Exception as error:
+                status = 404 if _is_unknown_contract_error(error) else 502
+                message = "contract not found" if status == 404 else "Soroban RPC request failed"
+                self._send_json(status, {"error": message})
+            return
+
+        history_match = re.fullmatch(
+            r"/api/contracts/([^/]+)/investors/([^/]+)/history", path
+        )
+        if history_match:
+            contract_id, investor = history_match.group(1), history_match.group(2)
+            if not _is_valid_contract_id(contract_id):
+                self._send_json(400, {"error": "invalid contract ID"})
+                return
+            try:
+                limit = _parse_limit(query)
+                cursor_token = query.get("cursor", [None])[0]
+                if cursor_token is not None:
+                    decode_cursor(cursor_token)
+                records = _read_investor_history(
+                    contract_id, investor, cursor=cursor_token, limit=limit
+                )
+                items = sorted(
+                    records, key=lambda r: tuple(r["_key"]), reverse=True
+                )
+                page, next_cursor = _paginate(items, "investor_history", query)
+                self._send_json(200, {
+                    "contractId": contract_id,
+                    "investor": investor,
+                    "items": [{k: v for k, v in item.items() if k != "_key"} for item in page],
+                    "nextCursor": next_cursor,
+                })
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+            except Exception as error:
+                status = 404 if _is_unknown_contract_error(error) else 502
+                message = "contract not found" if status == 404 else "Soroban RPC request failed"
+                self._send_json(status, {"error": message})
+            return
+
+        aggregate_match = re.fullmatch(r"/api/contracts/([^/]+)/aggregates", path)
+        if aggregate_match:
+            contract_id = aggregate_match.group(1)
+            if not _is_valid_contract_id(contract_id):
+                self._send_json(400, {"error": "invalid contract ID"})
+                return
+            try:
+                summary = _read_escrow_summary(contract_id)
+                records = summary.get("aggregates", [])
+                items = sorted(
+                    records, key=lambda r: tuple(r["_key"]), reverse=True
+                )
+                page, next_cursor = _paginate(items, "aggregates", query)
+                self._send_json(200, {
+                    "contractId": contract_id,
+                    "items": [{k: v for k, v in item.items() if k != "_key"} for item in page],
+                    "nextCursor": next_cursor,
+                })
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
             except Exception as error:
                 status = 404 if _is_unknown_contract_error(error) else 502
                 message = "contract not found" if status == 404 else "Soroban RPC request failed"
