@@ -586,6 +586,112 @@ Status values:
 | 3 | Withdrawn |
 | 4 | Cancelled |
 
+## Frontend Eventstream Contract
+
+This section documents the contract between the backend event stream
+(`backend/server.py`) and the frontend subscription module
+(`frontend/app.js`, typed by `sdk-ts/src/events.ts`). It is the source of truth
+for the live funding-progress feature (issue #1114). The transport is a
+server-sent / chunked HTTP event stream; the WebSocket protocol is out of scope
+and unchanged.
+
+### Stream envelope
+
+Every frame on the stream is a JSON object with the following shape:
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | `string` | Event type discriminator: `fund_received`, `escrow_funded`, `batch_fund_completed`, or `heartbeat` |
+| `escrowId` | `string` | Escrow identifier the event applies to (absent on `heartbeat`) |
+| `cursor` | `string` | Opaque monotonic cursor for this frame, formatted as `"<ledger>:<txHash>:<eventIndex>"` |
+| `ledger` | `number` | Ledger sequence number the event was emitted in |
+| `ledgerTimestamp` | `number` | Ledger close timestamp in Unix seconds |
+| `payload` | `object` | Type-specific payload, described below |
+
+`heartbeat` frames carry only `type` and `cursor` and exist to keep idle
+connections alive; consumers must ignore them for state purposes.
+
+### Event shapes
+
+#### `fund_received`
+
+Emitted when a single contribution is observed for an escrow. Maps to the
+`FundReceived` SDK event.
+
+| Payload field | Type | Description |
+|---|---|---|
+| `investor` | `string` | Investor address |
+| `amount` | `string` | Contribution amount as a decimal string of `i128` base units |
+| `fundedAmount` | `string` | Running funded total after this contribution, decimal string |
+| `fundingTarget` | `string` | Escrow funding target, decimal string |
+
+#### `escrow_funded`
+
+Emitted when an escrow reaches its funding target. Maps to the contract's
+`EscrowFunded` event (`name` symbol `funded`).
+
+| Payload field | Type | Description |
+|---|---|---|
+| `investor` | `string` | Final funding investor address |
+| `amount` | `string` | Final contribution amount, decimal string |
+| `fundedAmount` | `string` | Authoritative funded total at funding completion |
+| `status` | `number` | Escrow status code (`1` = Funded) |
+| `investorEffectiveYieldBps` | `number` | Effective yield in basis points |
+
+#### `batch_fund_completed`
+
+Emitted once per batch funding call after all contributions in the batch have
+been applied. Maps to the contract's `BatchFundCompleted` event.
+
+| Payload field | Type | Description |
+|---|---|---|
+| `escrowId` | `string` | Escrow identifier (also present at envelope level) |
+| `contributorCount` | `number` | Number of contributions applied in the batch |
+| `totalAmount` | `string` | Sum of contributions in the batch, decimal string |
+| `fundedAmount` | `string` | Running funded total after the batch, decimal string |
+
+### Ordering guarantees
+
+- Frames are delivered in non-decreasing `(ledger, txHash, eventIndex)` order
+  as emitted by the chain. The backend does not reorder frames within a single
+  connection.
+- Delivery is **at-least-once**. Duplicate frames with an identical `cursor`
+  may be delivered, especially after a reconnect. Consumers must deduplicate by
+  `cursor` and treat re-delivery as a no-op.
+- Cross-escrow ordering is not guaranteed to be meaningful; consumers must key
+  optimistic state by `escrowId`.
+- Out-of-order delivery can still occur across reconnects (a resumed stream may
+  replay frames the client already applied, or a client may observe a newer
+  authoritative read before a buffered event). Consumers must reconcile rather
+  than assume monotonic arrival.
+- `batch_fund_completed` is always emitted after the individual
+  `fund_received` frames for the same batch on the same connection.
+
+### Cursor and paging semantics
+
+- Clients pass the last applied `cursor` as the `cursor` query parameter when
+  opening or resuming a stream. The backend resumes strictly after that cursor.
+- Omitting `cursor` starts from the current head (no historical replay).
+- The cursor is opaque; clients must not parse or compare it lexicographically
+  beyond equality checks for deduplication.
+- The backend may cap replay depth; if the requested cursor is older than the
+  retained window, the backend responds with `409` and the client must fall
+  back to an authoritative aggregate read before resuming from the new head.
+
+### Reconnect expectations
+
+- The frontend subscription module reconnects with exponential backoff
+  (base delay, jitter, and a maximum delay), resetting the backoff only after a
+  connection has been healthy for a minimum interval.
+- On reconnect, the client resumes from its last applied `cursor`. If the
+  backend cannot honor the cursor (see above), the client performs an
+  authoritative aggregate read and reconciles before resuming.
+- Reconnect storms (repeated immediate disconnects) must not cause unbounded
+  retries; the backoff schedule is tested with fake clocks.
+- Periodic authoritative aggregate reads (bucket totals keyed by escrow id) are
+  reconciled against optimistic state. Any divergence is logged and corrected
+  to the authoritative value rather than silently accepted.
+
 ## Indexer Notes
 
 - Prefer filtering by `contractId` plus `topic[1] == name` when routing by the
@@ -623,3 +729,4 @@ Status values:
 | 2026-05-27 | v0.2 | Added initialization references and investor-cap event notes |
 | 2026-05-31 | v0.3 | Issue #272: replaced drifted reference with complete `#[contractevent]` topic and data layout from `escrow/src/lib.rs` |
 | 2026-06-24 | v0.4 | Added `settled_at_ledger_timestamp` field to `EscrowSettled` event; added `is_settleable` view |
+| 2026-07-01 | v0.5 | Issue #1114: documented frontend eventstream contract (event shapes, ordering, cursor/paging, reconnect expectations) |
