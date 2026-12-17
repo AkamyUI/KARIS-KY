@@ -4,6 +4,8 @@ Soroban smart contracts for karis-ky, the invoice liquidity network on Stellar.
 This repository contains the `escrow` contract that holds investor funds for
 tokenized invoices until settlement and is maintained under the `karis-ky` project name.
 
+📚 **[Full documentation index →](docs/INDEX.md)**
+
 ---
 
 ## Prerequisites

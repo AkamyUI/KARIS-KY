@@ -187,3 +187,54 @@ jobs:
             --fail-under-lines 95 \
             --summary-only \
             -p karis-ky_escrow
+
+      # -----------------------------------------------------------------------
+      # Docs index gate
+      # -----------------------------------------------------------------------
+      #
+      # Verifies that docs/INDEX.md reflects the current state of the docs
+      # tree. Fails the build if any doc was added or removed without
+      # regenerating the index (same pattern as the spec/event-schema gates).
+      #
+      # On pushes to main the index is regenerated and committed back so it
+      # stays current without manual intervention.
+
+      - name: Check docs index is up to date
+        # Fails on PRs when docs were changed without regenerating the index.
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/generate_docs_index.py --check
+
+      - name: Regenerate docs index (main push)
+        # On main, regenerate unconditionally so the committed index is always fresh.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          python3 scripts/generate_docs_index.py
+
+      - name: Generate docs freshness report
+        # Always runs so maintainers see staleness in the job summary even on
+        # passing builds. Never fails the build; staleness is advisory.
+        if: always()
+        run: |
+          python3 scripts/generate_docs_index.py --summary > /tmp/docs_freshness_report.md 2>&1 || true
+          cat /tmp/docs_freshness_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload docs freshness report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-freshness-report
+          path: /tmp/docs_freshness_report.md
+          retention-days: 90
+
+      - name: Commit updated docs index
+        # On main pushes only — keeps the index in sync with production.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git diff --quiet docs/INDEX.md || (
+            git add docs/INDEX.md &&
+            git commit -m "chore: regenerate docs/INDEX.md [skip ci]" &&
+            git push
+          )

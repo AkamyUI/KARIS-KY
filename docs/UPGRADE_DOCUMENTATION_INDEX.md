@@ -1,5 +1,9 @@
 # Escrow Contract Upgrade Documentation Index
 
+> **This file is a topic-scoped navigation aid, not the authoritative index.**
+> The single generated index for all documentation is at [`docs/INDEX.md`](INDEX.md).
+> The Runbook section there lists every upgrade document.
+
 This section contains comprehensive guides for safely upgrading karis-ky escrow contracts across multiple live instances.
 
 ---
