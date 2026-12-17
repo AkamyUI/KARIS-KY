@@ -250,6 +250,165 @@ components:
           type: string
           example: "Invoice INV-1023 not found."
 
+    # -- Cursor pagination ---------------------------------------------------
+
+    Cursor:
+      type: string
+      maxLength: 512
+      pattern: "^[A-Za-z0-9_-]+$"
+      description: |
+        Opaque pagination token returned by a previous page of a paginated
+        endpoint. Clients MUST treat it as an opaque string and MUST NOT parse,
+        construct, or compare cursors themselves.
+
+        Encoding: base64url (RFC 4648 §5, no padding) of a compact JSON object
+        `{"v":1,"k":"<sort key>","id":"<tie-breaker id>"}`. The current version
+        is `1`; the encoding is frozen by compatibility tests and any change
+        requires a deliberate version bump.
+
+        Ordering: results are always returned in descending order of the sort
+        key (newest first), with the tie-breaker id descending as well. For
+        investor history the sort key is the ledger timestamp of the funding
+        event and the tie-breaker is the event sequence number; for aggregate
+        endpoints the sort key is the aggregate bucket start timestamp and the
+        tie-breaker is the bucket key.
+
+        Stability under concurrent writes: cursors are keyset-based (not
+        offset-based), so pages never skip or duplicate items that were already
+        visible when the first page was requested. Items inserted after the
+        first page was requested may appear on subsequent pages if they sort
+        before the cursor position; items deleted after the first page was
+        requested are simply omitted. A cursor is valid for the lifetime of
+        the underlying data and does not expire.
+      example: "eyJ2IjoxLCJrIjoiMTcwMDAwMDAwMCIsImlkIjoiNDIifQ"
+
+    PageInfo:
+      type: object
+      required: [has_more]
+      properties:
+        next_cursor:
+          allOf:
+            - $ref: "#/components/schemas/Cursor"
+          nullable: true
+          description: |
+            Cursor to pass as `cursor` to fetch the next page. `null` when
+            `has_more` is `false`.
+        has_more:
+          type: boolean
+          description: Whether more items exist after this page.
+          example: true
+        limit:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          description: Maximum number of items requested for this page.
+          example: 50
+
+    InvestorHistoryEntry:
+      type: object
+      required: [invoice_id, investor_address, amount, ledger_timestamp, event_seq]
+      properties:
+        invoice_id:
+          $ref: "#/components/schemas/InvoiceId"
+        investor_address:
+          $ref: "#/components/schemas/StellarAddress"
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Contribution amount in stroops.
+          example: 50000000000
+        ledger_timestamp:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Ledger timestamp of the funding event (primary sort key, descending).
+          example: 1700000000
+        event_seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Event sequence number (tie-breaker, descending).
+          example: 42
+
+    InvestorHistoryResponse:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvestorHistoryEntry"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+    AggregateBucket:
+      type: object
+      required: [bucket_start, bucket_key, total_amount, funding_count]
+      properties:
+        bucket_start:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Start timestamp of the aggregate bucket (primary sort key, descending).
+          example: 1700000000
+        bucket_key:
+          type: string
+          description: Stable identifier of the aggregate bucket (tie-breaker, descending).
+          example: "INV-1023"
+        total_amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of contributions in the bucket, in stroops.
+          example: 150000000000
+        funding_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of funding events in the bucket.
+          example: 3
+
+    AggregateResponse:
+      type: object
+      required: [items, page_info]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AggregateBucket"
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+
+  # -------------------------------------------------------------------------
+  # Reusable parameters
+  # -------------------------------------------------------------------------
+  parameters:
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque pagination cursor returned as `page_info.next_cursor` by a
+        previous page. Omit to request the first page. See the `Cursor` schema
+        for encoding, ordering, and stability guarantees.
+      schema:
+        $ref: "#/components/schemas/Cursor"
+
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of items to return per page.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 200
+        default: 50
+=======
+
   # -------------------------------------------------------------------------
   # Reusable responses
   # -------------------------------------------------------------------------
@@ -337,8 +496,94 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  # -- Investor history ------------------------------------------------------
+
+  /api/investors/{investor_address}/history:
+    get:
+      operationId: getInvestorHistory
+      summary: Investor funding history
+      description: |
+        Returns the funding history for an investor, newest first, using
+        keyset cursor pagination.
+
+        Ordering: descending by `ledger_timestamp`, then descending by
+        `event_seq` (tie-breaker). The cursor is opaque; see the `Cursor`
+        schema for encoding and stability guarantees under concurrent writes.
+      tags: [Investors]
+      parameters:
+        - name: investor_address
+          in: path
+          required: true
+          description: Investor Stellar address.
+          schema:
+            $ref: "#/components/schemas/StellarAddress"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: A page of investor history entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvestorHistoryResponse"
+        "400":
+          description: Invalid cursor or limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: INVALID_CURSOR
+                message: "Cursor is malformed or unsupported."
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  # -- Aggregates ------------------------------------------------------------
+
+  /api/aggregates:
+    get:
+      operationId: getAggregates
+      summary: Funding aggregates
+      description: |
+        Returns funding aggregates grouped into buckets, newest first, using
+        the same keyset cursor pagination conventions as investor history.
+
+        Ordering: descending by `bucket_start`, then descending by `bucket_key`
+        (tie-breaker). The cursor is opaque; see the `Cursor` schema for
+        encoding and stability guarantees under concurrent writes.
+      tags: [Aggregates]
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: A page of aggregate buckets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AggregateResponse"
+        "400":
+          description: Invalid cursor or limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: INVALID_CURSOR
+                message: "Cursor is malformed or unsupported."
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
 tags:
   - name: Health
     description: Service health and readiness.
   - name: Contract
     description: Soroban contract metadata and summaries.
+  - name: Investors
+    description: Investor history and funding activity.
+  - name: Aggregates
+    description: Aggregated funding metrics.

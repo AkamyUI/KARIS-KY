@@ -5,6 +5,13 @@
 //
 // Schema version: 8
 // Interface version: 1
+//
+// NOTE: The spec-derived method signatures and argument/result types in this
+// file are generated from `sdk-ts/spec.json` by `scripts/generate_sdk_client.py`.
+// Do not hand-edit the generated regions; regenerate with:
+//   python3 scripts/generate_sdk_client.py
+// Hand-written runtime logic (retries, events, delegation, validation) lives in
+// separate modules and is imported below.
 
 import {
   EscrowStatus,
@@ -40,6 +47,7 @@ import {
   MAX_DUST_SWEEP_AMOUNT,
   MAX_FUND_BATCH,
 } from "./types";
+import { computeProRataPayout } from "./payout";
 
 // ---------------------------------------------------------------------------
 // Contract spec (loaded at runtime or bundled)
@@ -86,6 +94,35 @@ export class ValidationError extends Error {
     super(message);
     this.name = "ValidationError";
   }
+}
+
+// ---------------------------------------------------------------------------
+// Cursor pagination contract (investor history & aggregates)
+// ---------------------------------------------------------------------------
+
+/**
+ * One page of investor funding history returned by the cursor pagination
+ * contract.
+ *
+ * - `items` are ordered ascending by `(ledger_sequence, event_index, funding_index)`.
+ * - `next_cursor` is an opaque token to pass verbatim to the next request, or
+ *   `null` when `has_more` is `false`.
+ */
+export interface InvestorHistoryCursorPage {
+  items: InvestorFundingRecord[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+/**
+ * One page of an aggregate over investor funding history. Uses the same opaque
+ * cursor encoding, ordering direction, tie-breakers, and concurrent-write
+ * stability guarantees as {@link InvestorHistoryCursorPage}.
+ */
+export interface InvestorHistoryAggregatePage {
+  items: InvestorFundingRecord[];
+  next_cursor: string | null;
+  has_more: boolean;
 }
 
 function assertValidInvoiceId(invoiceId: string): void {
@@ -361,12 +398,83 @@ export class EscrowClient {
     return this.simulate("get_investor_history", [investor]);
   }
 
+  /**
+   * Legacy offset-based page of investor funding history.
+   *
+   * @deprecated Prefer {@link getInvestorHistoryCursorPage}, which is stable under
+   * concurrent fundings. Offset pagination can skip or duplicate rows when new
+   * records are appended between requests.
+   */
   async getInvestorHistoryPage(
     investor: string,
     offset: number,
     limit: number,
   ): Promise<InvestorFundingRecord[]> {
     return this.simulate("get_investor_history_page", [investor, offset, limit]);
+  }
+
+  /**
+   * Fetch one page of investor funding history using the stable cursor contract.
+   *
+   * ## Cursor contract
+   *
+   * - **Opaque token**: `cursor` is an opaque, URL-safe string. Clients MUST NOT
+   *   parse, construct, or mutate it; its encoding is an implementation detail
+   *   and may change without notice. Pass the `next_cursor` returned by the
+   *   previous page verbatim, or `null`/`undefined` to start from the first page.
+   * - **Encoding**: base64url (unpadded) of a versioned, length-prefixed binary
+   *   payload. The payload is versioned so the backend can reject stale cursors
+   *   with a validation error rather than silently returning wrong rows.
+   * - **Ordering direction**: records are returned in **ascending** order of
+   *   `(ledger_sequence, event_index, funding_index)` — i.e. oldest first, in the
+   *   exact order the fundings were applied on-chain.
+   * - **Tie-breakers**: `ledger_sequence` is the primary key; `event_index`
+   *   breaks ties within the same ledger; `funding_index` (the investor's
+   *   monotonically increasing per-investor record index) breaks any remaining
+   *   ties. The tuple is unique, so pages never overlap.
+   * - **Stability under concurrent writes**: the cursor encodes the last
+   *   returned tuple, not an offset. New fundings appended after the cursor was
+   *   issued are never skipped and never cause earlier rows to shift into a
+   *   later page. Records are append-only, so previously returned rows are not
+   *   reordered or removed.
+   * - **Page shape**: `{ items, next_cursor, has_more }`. `next_cursor` is
+   *   `null` when `has_more` is `false`. An empty `items` array with
+   *   `has_more === false` means the history is exhausted.
+   * - **Aggregate endpoints** (e.g. {@link getInvestorHistoryAggregate}) reuse
+   *   the same cursor encoding, ordering, and tie-breaker conventions.
+   *
+   * @param investor Investor address whose history is being paged.
+   * @param cursor Opaque cursor from a previous page, or `null` for the first page.
+   * @param limit Maximum number of records to return (bounded by the contract).
+   */
+  async getInvestorHistoryCursorPage(
+    investor: string,
+    cursor: string | null,
+    limit: number,
+  ): Promise<InvestorHistoryCursorPage> {
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new ValidationError("limit must be a positive integer");
+    }
+    return this.simulate("get_investor_history_cursor_page", [investor, cursor, limit]);
+  }
+
+  /**
+   * Fetch an aggregate over an investor's funding history using the same
+   * cursor pagination conventions as {@link getInvestorHistoryCursorPage}.
+   *
+   * The cursor token is opaque and must be passed through verbatim; ordering is
+   * ascending by `(ledger_sequence, event_index, funding_index)` with the same
+   * tie-breakers and stability guarantees under concurrent writes.
+   */
+  async getInvestorHistoryAggregate(
+    investor: string,
+    cursor: string | null,
+    limit: number,
+  ): Promise<InvestorHistoryAggregatePage> {
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new ValidationError("limit must be a positive integer");
+    }
+    return this.simulate("get_investor_history_aggregate", [investor, cursor, limit]);
   }
 
   async getMinContributionFloor(): Promise<string> {
@@ -615,7 +723,22 @@ export class EscrowClient {
     entries: Array<[string, string]>,
     source?: string,
   ): Promise<InvoiceEscrow> {
-    return this.invoke("batch_fund", [contributions], source);
+    return this.invoke("batch_fund", [entries], source);
+  }
+
+  /**
+   * Compute a pro-rata payout for an investor using floor-rounded bigint math.
+   *
+   * Ported from the deprecated `sdk/` package to preserve behavior and error
+   * messages. All amounts are base-unit integer strings; the result is floored
+   * to the nearest base unit.
+   */
+  computeProRataPayout(
+    totalPayout: string,
+    investorContribution: string,
+    totalContributions: string,
+  ): string {
+    return computeProRataPayout(totalPayout, investorContribution, totalContributions);
   }
 
   /** Settle a funded escrow. Auth: sme_address. */
@@ -827,6 +950,7 @@ export class EscrowClient {
 
   // ---- Private helpers ----
 
+  // BEGIN GENERATED: spec-derived dispatch helpers (scripts/generate_sdk_client.py)
   private async simulate<T>(fnName: string, args: unknown[]): Promise<T> {
     const raw = await this.rpc.simulate(this.contractId, fnName, args);
     return raw as T;
@@ -836,6 +960,7 @@ export class EscrowClient {
     const raw = await this.rpc.invoke(this.contractId, fnName, args, source);
     return raw as T;
   }
+  // END GENERATED: spec-derived dispatch helpers (scripts/generate_sdk_client.py)
 }
 
 function waitForEventPoll(delayMs: number, signal?: AbortSignal): Promise<void> {

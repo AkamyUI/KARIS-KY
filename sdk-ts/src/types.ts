@@ -1,8 +1,14 @@
 // karis-ky Escrow SDK — Type Definitions
 //
-// Auto-generated from contract spec (spec.json) and audited against the
-// Rust source (escrow/src/lib.rs). Schema version 8, interface version 1.
+// AUTO-GENERATED FILE — DO NOT EDIT BY HAND.
+// Generated from contract spec (spec.json) by scripts/generate_sdk_types.py.
+// Regenerate with: npm run generate:sdk
 //
+// Spec-derived argument/result types and constants live here. Hand-written
+// event streaming types and helper utilities live in separate modules
+// (see src/events.ts and src/helpers.ts).
+//
+// Schema version 8, interface version 1.
 // See docs/escrow-error-messages.md for the full error code reference.
 
 // ---------------------------------------------------------------------------
@@ -272,52 +278,19 @@ export interface StateInconsistencyReport {
 // ---------------------------------------------------------------------------
 // Event streaming types
 // ---------------------------------------------------------------------------
+//
+// NOTE: Event streaming types are hand-written and now live in src/events.ts.
+// They are re-exported here for backwards compatibility only.
 
-/** Decoded `AttestationBoundEvt` payload; the hash is lowercase hex and u64 time is decimal. */
-export interface AttestationBoundEvt {
-  hash: string;
-  ledger_timestamp: string;
-}
-
-/** A contract event returned by Soroban RPC, with the escrow contract ID attached. */
-export interface EscrowEvent {
-  id: string;
-  type: string;
-  contract_id: string;
-  ledger: number;
-  ledger_closed_at: string;
-  paging_token: string;
-  topics: unknown[];
-  value: unknown;
-  /** Decoded event name when the RPC adapter can provide it. */
-  name?: string;
-}
-
-/** Result page returned by a Soroban RPC getEvents adapter. */
-export interface SorobanEventPage {
-  events: EscrowEvent[];
-  latest_ledger?: number;
-  cursor?: string;
-}
-
-/** Controls polling, paging, and cancellation for an escrow event stream. */
-export interface EscrowEventSubscriptionOptions {
-  /** First ledger to query. Defaults to the current ledger. */
-  start_ledger?: number;
-  /** Resume from a Soroban paging token. */
-  cursor?: string;
-  /** Optional decoded event names to deliver. */
-  event_names?: readonly string[];
-  /** Delay between empty polls. Defaults to 5 seconds. */
-  poll_interval_ms?: number;
-  /** Maximum events requested per RPC call. Defaults to 100. */
-  limit?: number;
-  /** Stops the stream without throwing when aborted. */
-  signal?: AbortSignal;
-}
+export type {
+  AttestationBoundEvt,
+  EscrowEvent,
+  SorobanEventPage,
+  EscrowEventSubscriptionOptions,
+} from "./events";
 
 // ---------------------------------------------------------------------------
-// Contract constants
+// Contract constants (generated from spec.json)
 // ---------------------------------------------------------------------------
 
 export const SCHEMA_VERSION = 8;
@@ -657,7 +630,7 @@ export function classifyError(code: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Init parameter helpers
+// Init parameter helpers (generated from spec.json)
 // ---------------------------------------------------------------------------
 
 /**
@@ -718,6 +691,9 @@ export function fromBaseUnits(baseUnits: string, decimals: number = 7): string {
 // ---------------------------------------------------------------------------
 // Soroban XDR / result parsing helpers
 // ---------------------------------------------------------------------------
+//
+// NOTE: Hand-written helpers now live in src/helpers.ts and are re-exported
+// here for backwards compatibility only.
 
 /** Represents a parsed Soroban contract invocation result. */
 export interface SorobanResult<T = unknown> {
@@ -757,7 +733,7 @@ export function parseResult<T>(
 }
 
 // ---------------------------------------------------------------------------
-// Health check types and utilities
+// Health check types and utilities (hand-written — see src/helpers.ts)
 // ---------------------------------------------------------------------------
 
 /**

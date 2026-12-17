@@ -1,6 +1,6 @@
+import base64
 import json
 import logging
-import os
 import re
 import threading
 import time
@@ -243,15 +243,13 @@ def _log_escrow_summary(contract_id, status):
 
 
 def _read_escrow_summary(contract_id):
-    from stellar_sdk import Keypair, Network
+    from stellar_sdk import Keypair
     from stellar_sdk.contract import ContractClient
 
-    rpc_url = os.environ.get("SOROBAN_RPC_URL", "https://soroban-testnet.stellar.org")
-    network_passphrase = os.environ.get(
-        "SOROBAN_NETWORK_PASSPHRASE", Network.TESTNET_NETWORK_PASSPHRASE
-    )
     source = Keypair.random().public_key
-    client = ContractClient(contract_id, rpc_url, network_passphrase)
+    client = ContractClient(
+        contract_id, CONFIG.soroban_rpc_url, CONFIG.soroban_network_passphrase
+    )
     return client.invoke("get_escrow_summary", [], source=source)
 
 

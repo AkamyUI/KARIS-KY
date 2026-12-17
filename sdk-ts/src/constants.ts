@@ -4,8 +4,20 @@
 // and batch size calculations. These constants are also available at runtime
 // via the `getLimits()` method for dynamic limit retrieval.
 //
-// Schema version: 8
-// Interface version: 1
+// This file is split into two regions:
+//   1. GENERATED region — emitted from `sdk-ts/spec.json` by
+//      `scripts/generate_sdk.py`. Do not edit by hand; regenerate instead.
+//   2. HAND-MAINTAINED region — documentation and validation helpers that
+//      are not derived from the contract spec.
+//
+// Regenerate with:  python3 scripts/generate_sdk.py
+// Drift check:      python3 scripts/validate_sdk_coverage.py
+
+// ---------------------------------------------------------------------------
+// GENERATED — DO NOT EDIT BY HAND
+// Source: sdk-ts/spec.json
+// Generator: scripts/generate_sdk.py
+// ---------------------------------------------------------------------------
 
 /**
  * Batch size limit for `fundBatch()` and `fund_batch()` operations.
@@ -84,6 +96,14 @@ export const MAX_MULTISIG_SIGNERS = 10;
  * Maximum number of distinct operations allowed in a multisig policy.
  */
 export const MAX_MULTISIG_OPERATIONS = 50;
+
+// ---------------------------------------------------------------------------
+// END GENERATED — DO NOT EDIT BY HAND
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// HAND-MAINTAINED — documentation and validation helpers
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Invoice ID validation constants

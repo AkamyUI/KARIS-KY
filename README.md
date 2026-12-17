@@ -62,6 +62,53 @@ truth; everything else is a client of it.
    environment sourced, use the Stellar CLI to call the deployed contract, e.g.
    `stellar contract invoke --id $CONTRACT_ID -- <entrypoint> ...`.
 
+### Run everything with Docker Compose
+
+Instead of installing the Rust toolchain, Node projects, Python deps, and the
+Stellar CLI by hand, you can bring up the whole stack in containers. The
+compose file wires three services:
+
+- **`chain`** — a local Soroban validator (Stellar quickstart image).
+- **`backend`** — the indexer + HTTP API, built from `backend/Dockerfile`
+  (multi-stage, pinned base images, non-root runtime user, healthcheck on the
+  readiness endpoint).
+- **`frontend`** — the static investor UI, built from `frontend/Dockerfile`
+  and served by a non-root static server with its own healthcheck.
+
+Environment variables mirror [`scripts/.env.example`](scripts/.env.example);
+copy it to `.env` before starting if you want to override defaults.
+
+**Bootstrap ordering** — the services come up in this order:
+
+1. **chain** — the local Soroban validator starts and its healthcheck passes.
+2. **deploy** — the contract is built and deployed to the local chain, and the
+   resulting contract ID is exported for the other services (run once via the
+   `deploy` compose service / `scripts/local-env.sh`).
+3. **backend** — starts once the chain is healthy and the contract is deployed,
+   then indexes events and serves the API.
+4. **frontend** — starts once the backend readiness endpoint is healthy.
+
+```bash
+cp scripts/.env.example .env          # optional: adjust ports / contract settings
+docker compose up --build             # chain → deploy → backend → frontend
+```
+
+**Smoke call against the deployed contract** — once the stack is healthy, run
+the scripted smoke check, which invokes a read-only entrypoint on the deployed
+contract through the backend/CLI and asserts a successful response:
+
+```bash
+docker compose run --rm deploy ./scripts/smoke.sh
+```
+
+A successful run prints the contract ID and the smoke-call result and exits
+non-zero on any failure, so it can be reused in CI.
+
+**CI image builds** — pull requests build both the backend and frontend images
+with build caching and `--locked` installs (failing on lockfile drift); release
+branches additionally tag the images. Images are not published to a public
+registry.
+
 ## Escrow contract — public entrypoints
 
 | Entrypoint | Description |
@@ -104,6 +151,68 @@ truth; everything else is a client of it.
    (see [`frontend/`](frontend/) for its own setup and env vars).
 
 A new contributor can follow steps 1–6 in order to run the full stack locally.
+
+### Frontend: dev mode, built mode, and smoke suite
+
+The frontend can be served either directly from source (dev mode) or from a
+reproducible production bundle (built mode). Both modes talk to the same
+backend API.
+
+**Dev mode** (bundler dev server with hot reload):
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+**Built mode** (reproducible static bundle, also used by the local-env quickstart):
+
+```bash
+cd frontend
+npm install
+npm run build      # emits the production bundle into frontend/dist/
+npm run preview    # serves the built bundle locally
+```
+
+The static-serving path used by `scripts/local-env.sh` continues to work: the
+built bundle in `frontend/dist/` can be served by any static file server.
+
+**Type checking, lint, and format verification** (mirrors CI):
+
+```bash
+cd frontend
+npm run typecheck
+npm run lint
+npm run format:check
+```
+
+**Smoke suite (Playwright)** — browser-level tests covering dashboard load,
+the claim flow with the mock wallet, and funding-progress updates. The suite
+runs in two modes:
+
+- **Chain mode** — exercises the real UI against the local stack provisioned by
+  `scripts/local-env.sh` (contract + backend + frontend):
+
+  ```bash
+  source scripts/local-env.sh
+  cd frontend
+  npm install
+  npm run test:smoke:chain
+  ```
+
+- **Fixture mode** — deterministic, no chain dependency; replays recorded event
+  fixtures from the replay pipeline:
+
+  ```bash
+  cd frontend
+  npm install
+  npm run test:smoke:fixtures
+  ```
+
+CI runs the smoke suite in both modes and reports the active mode in the job
+step summary. On failure, screenshots and Playwright traces are uploaded as
+workflow artifacts for triage.
 
 ---
 
@@ -211,6 +320,9 @@ npm run example
 ```
 
 See [`sdk-ts/`](sdk-ts/) for the typed client wrapper, contract types, and example usage.
+`sdk-ts/` is the canonical TypeScript SDK package; the former `sdk/` package has
+been retired (see the ADR in [`docs/adr/`](docs/adr/) for the decision and the
+migration note in [`sdk/README.md`](sdk/README.md)).
 
 ---
 
