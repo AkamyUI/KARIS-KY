@@ -5,11 +5,25 @@ investor flows (dashboard, claim, delegate, reinvest, funding progress). The
 automated baseline is zero axe-core violations for WCAG 2.0 A/AA, WCAG 2.1
 A/AA, and WCAG 2.2 AA rules across every enumerated view and state.
 
-Run the check:
+- loading
+- empty (no position)
+- healthy (active position, claim available)
+- legal-hold / dispute-paused (claim blocked)
+- claimed (payout already claimed)
+- backend-unavailable
+
+Run the check from the frontend project:
 
 ```sh
-npm ci --prefix docs
-npm run test:a11y --prefix docs
+npm ci --prefix frontend
+npm run test:a11y --prefix frontend
+```
+
+The frontend unit suite (including component state tests and mock-wallet
+action tests) runs alongside the a11y suite in CI:
+
+```sh
+npm test --prefix frontend
 ```
 
 ## A11y coverage list

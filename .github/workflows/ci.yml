@@ -28,31 +28,22 @@ jobs:
       - name: Cache SDK node_modules
         uses: actions/cache@v4
         with:
-          path: |
-            sdk/node_modules
-            sdk-ts/node_modules
-          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk/package-lock.json', 'sdk-ts/package-lock.json') }}
+          path: sdk-ts/node_modules
+          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk-ts/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-sdk-node-
 
-      - name: Install and validate SDKs
+      - name: Install and validate SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          for dir in sdk sdk-ts; do
-            if [ ! -d "$dir" ]; then
-              echo "Skipping missing SDK project: $dir"
-              continue
-            fi
-
-            echo "==> Validating $dir"
-            cd "$dir"
-            npm ci
-            npx tsc --noEmit
-            npm test -- --runInBand --passWithNoTests
-            cd ..
-          done
+          echo "==> Validating sdk-ts"
+          cd sdk-ts
+          npm ci
+          npx tsc --noEmit
+          npm test -- --runInBand --passWithNoTests
+          cd ..
 
   backup-tooling-test:
     runs-on: ubuntu-latest
@@ -163,13 +154,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: docs/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend test dependencies
-        run: npm ci --prefix docs
+        run: npm ci --prefix frontend
+
+      - name: Run frontend unit tests
+        run: npm test --prefix frontend
 
       - name: Run frontend accessibility checks
-        run: npm run test:a11y --prefix docs
+        run: npm run test:a11y --prefix frontend
 
       - name: Install frontend a11y harness dependencies
         run: npm ci --prefix frontend
@@ -411,6 +405,17 @@ jobs:
             --client sdk-ts/src/client.ts \
             --types sdk-ts/src/types.ts
 
+      - name: Check generated SDK client drift
+        # Regenerates the typed client surface from spec.json and fails if the
+        # committed generated files differ, proving spec and client are in sync.
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src
+          if ! git diff --exit-code -- sdk-ts/src/generated; then
+            echo "::error::Generated SDK client is out of date. Run 'python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src' and commit the result."
+            exit 1
+          fi
+
       - name: Upload contract spec artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -426,6 +431,125 @@ jobs:
         run: |
           SPEC_VERSION="v$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)"
           echo "SPEC_VERSION=${SPEC_VERSION}" >> $GITHUB_ENV
+
+  # ---------------------------------------------------------------------------
+  # Container image builds
+  # ---------------------------------------------------------------------------
+  #
+  # Builds the backend and frontend images on every PR so Dockerfile drift is
+  # caught early. Uses BuildKit layer caching and passes provenance-friendly
+  # build args (commit SHA, build timestamp, version). On release branches the
+  # images are additionally tagged with the branch name.
+  docker-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - name: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute build metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          echo "commit=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build ${{ matrix.name }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: |
+            karis-ky-${{ matrix.name }}:ci-${{ github.sha }}
+            ${{ startsWith(github.ref, 'refs/heads/release/') && format('karis-ky-{0}:{1}', matrix.name, github.ref_name) || '' }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          build-args: |
+            GIT_COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+            VERSION=${{ steps.meta.outputs.version }}
+            LOCKED=1
+
+      - name: Verify non-root runtime user
+        run: |
+          set -euo pipefail
+          user="$(docker image inspect --format '{{.Config.User}}' karis-ky-${{ matrix.name }}:ci-${{ github.sha }})"
+          echo "Configured runtime user: '${user}'"
+          if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "0" ] || [ "$user" = "0:0" ]; then
+            echo "::error::Image ${{ matrix.name }} must not run as root"
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Weekly backup/restore drill
+  # ---------------------------------------------------------------------------
+  #
+  # Deploys a fresh escrow contract to a local Soroban chain, captures a full
+  # and an incremental snapshot, verifies the integrity manifest, restores the
+  # state, and asserts that a tampered manifest is rejected. See
+  # docs/RESTORE_DRILL.md for the manual runbook this job mirrors.
+  backup-restore-drill:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install backup test dependencies
+        run: python -m pip install pytest "stellar-sdk>=11.0.0"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo registry and build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Build escrow WASM
+        run: cargo build --target wasm32-unknown-unknown --release -p karis_ky_escrow
+
+      - name: Install Stellar CLI
+        run: |
+          set -euo pipefail
+          cargo install --locked stellar-cli --features opt
+
+      - name: Run backup/restore drill (including tampered-manifest case)
+        run: |
+          set -euo pipefail
+          python -m pytest backend/tests/test_backup_escrow_state.py -v
+
+      - name: Upload drill artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backup-restore-drill-artifacts
+          path: |
+            backend/backup_artifacts/
+            /tmp/restore-drill/
+          retention-days: 30
+          if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
   # Nightly fuzzing

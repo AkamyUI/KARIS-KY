@@ -1,4 +1,75 @@
-const BACKEND_URL = 'http://127.0.0.1:8000';
+const BACKEND_URL = window.__BACKEND_URL__ || 'http://127.0.0.1:8000';
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+const BPS_DENOMINATOR = 10000n;
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toBigInt(value, fallback = 0n) {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return BigInt(Math.trunc(value));
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return BigInt(value.trim());
+  return fallback;
+}
+
+/**
+ * Format a base-unit integer amount with explicit rounding.
+ * Rounding is half-up on the smallest displayed unit, matching
+ * docs/escrow-numeric-model.md (all pro-rata math is integer base units).
+ */
+function formatAmount(baseUnits, { decimals = 7, symbol = '' } = {}) {
+  const value = toBigInt(baseUnits);
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const scale = 10n ** BigInt(decimals);
+  const whole = abs / scale;
+  const remainder = abs % scale;
+  const fraction = remainder.toString().padStart(decimals, '0').replace(/0+$/, '');
+  const body = fraction ? `${whole}.${fraction}` : `${whole}`;
+  return `${negative ? '-' : ''}${body}${symbol ? ` ${symbol}` : ''}`;
+}
+
+/**
+ * Pro-rata payout projection using the documented integer model:
+ *   payout = contribution * effectiveYieldBps / 10000
+ * Rounded half-up to the nearest base unit (explicit rounding).
+ */
+function projectPayout(contribution, effectiveYieldBps) {
+  const contributionUnits = toBigInt(contribution);
+  const bps = toBigInt(effectiveYieldBps);
+  const numerator = contributionUnits * bps;
+  const payout = (numerator + BPS_DENOMINATOR / 2n) / BPS_DENOMINATOR;
+  return payout;
+}
+
+function formatCountdown(msRemaining) {
+  if (msRemaining <= 0) return 'Available now';
+  const totalSeconds = Math.floor(msRemaining / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts = [];
+  if (days) parts.push(`${days}d`);
+  if (hours || days) parts.push(`${hours}h`);
+  if (minutes || hours || days) parts.push(`${minutes}m`);
+  parts.push(`${seconds}s`);
+  return `Available in ${parts.join(' ')}`;
+}
+
+// ---------------------------------------------------------------------------
+// Freeze status (existing behaviour, preserved)
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Error architecture (#1113)

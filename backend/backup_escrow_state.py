@@ -47,11 +47,13 @@ try:
         UnsupportedContractVersionError,
         check_contract_version,
     )
+    from .config import load_config, ConfigError
 except ImportError:
     from contract_version import (
         UnsupportedContractVersionError,
         check_contract_version,
     )
+    from config import load_config, ConfigError
 
 # ---------------------------------------------------------------------------
 # Optional stellar-sdk import — fail with a clear message if missing.
@@ -386,6 +388,241 @@ load_snapshot = import_snapshot
 
 
 # ---------------------------------------------------------------------------
+# Incremental capture + manifest support
+# ---------------------------------------------------------------------------
+
+MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_FILENAME = "manifest.json"
+
+
+def _artifact_sha256(path: str) -> str:
+    """Return the sha256 hex digest of a file's raw bytes."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _flatten_state(state: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Flatten a nested snapshot state into dotted key -> value pairs."""
+    flat: dict[str, Any] = {}
+    for key, value in state.items():
+        dotted = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(value, dict):
+            flat.update(_flatten_state(value, dotted))
+        else:
+            flat[dotted] = value
+    return flat
+
+
+def _unflatten_state(flat: dict[str, Any]) -> dict[str, Any]:
+    """Inverse of _flatten_state: rebuild nested dicts from dotted keys."""
+    root: dict[str, Any] = {}
+    for dotted, value in flat.items():
+        parts = dotted.split(".")
+        cursor = root
+        for part in parts[:-1]:
+            cursor = cursor.setdefault(part, {})
+        cursor[parts[-1]] = value
+    return root
+
+
+def diff_snapshot_state(
+    previous: dict[str, Any] | None,
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Return only the keys whose values changed between two snapshot states.
+
+    Keys present in ``previous`` but absent from ``current`` are recorded with
+    a ``None`` value so a restore can clear them.
+    """
+    if previous is None:
+        return current
+    prev_flat = _flatten_state(previous)
+    curr_flat = _flatten_state(current)
+    changed: dict[str, Any] = {}
+    for key, value in curr_flat.items():
+        if key not in prev_flat or prev_flat[key] != value:
+            changed[key] = value
+    for key in prev_flat:
+        if key not in curr_flat:
+            changed[key] = None
+    return _unflatten_state(changed)
+
+
+def load_manifest(output_dir: str) -> dict[str, Any] | None:
+    """Load the manifest from ``output_dir`` if present, else return None."""
+    path = os.path.join(output_dir, MANIFEST_FILENAME)
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write_manifest(output_dir: str, manifest: dict[str, Any]) -> str:
+    """Persist a manifest to ``output_dir`` and return its path."""
+    os.makedirs(output_dir, exist_ok=True)
+    path = os.path.join(output_dir, MANIFEST_FILENAME)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2, sort_keys=True, default=str)
+    return path
+
+
+def build_manifest_entry(
+    filepath: str,
+    ledger_sequence: int,
+    schema_version: Any,
+    capture_range: dict[str, Any],
+    mode: str,
+) -> dict[str, Any]:
+    """Build a manifest entry describing a single snapshot artifact."""
+    return {
+        "artifact": os.path.basename(filepath),
+        "sha256": _artifact_sha256(filepath),
+        "schema_version": schema_version,
+        "ledger_sequence": ledger_sequence,
+        "capture_range": capture_range,
+        "mode": mode,
+    }
+
+
+def update_manifest(
+    output_dir: str,
+    entry: dict[str, Any],
+) -> dict[str, Any]:
+    """Append/replace an artifact entry in the manifest and persist it."""
+    manifest = load_manifest(output_dir) or {
+        "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
+        "artifacts": [],
+    }
+    artifacts = [
+        a for a in manifest.get("artifacts", [])
+        if a.get("artifact") != entry["artifact"]
+    ]
+    artifacts.append(entry)
+    manifest["artifacts"] = artifacts
+    manifest["updated_at_utc"] = datetime.now(timezone.utc).strftime(
+        "%Y%m%dT%H%M%SZ"
+    )
+    write_manifest(output_dir, manifest)
+    return manifest
+
+
+def verify_manifest(output_dir: str) -> dict[str, Any]:
+    """
+    Verify every artifact listed in the manifest against its recorded sha256.
+
+    Raises ValueError on any missing artifact, checksum mismatch, or malformed
+    manifest.  Returns the manifest on success.
+    """
+    manifest = load_manifest(output_dir)
+    if manifest is None:
+        raise ValueError("manifest missing: no manifest.json in backup directory")
+    if not isinstance(manifest, dict):
+        raise ValueError("manifest malformed: root must be a JSON object")
+    if manifest.get("manifest_schema_version") != MANIFEST_SCHEMA_VERSION:
+        raise ValueError(
+            "manifest malformed: unsupported manifest_schema_version "
+            f"{manifest.get('manifest_schema_version')!r}"
+        )
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, list) or not artifacts:
+        raise ValueError("manifest malformed: no artifacts listed")
+
+    for entry in artifacts:
+        if not isinstance(entry, dict):
+            raise ValueError("manifest malformed: artifact entry must be an object")
+        name = entry.get("artifact")
+        expected = entry.get("sha256")
+        if not isinstance(name, str) or not isinstance(expected, str):
+            raise ValueError("manifest malformed: artifact entry missing name/sha256")
+        path = os.path.join(output_dir, name)
+        if not os.path.exists(path):
+            raise ValueError(f"manifest verification failed: missing artifact {name}")
+        actual = _artifact_sha256(path)
+        if not hmac.compare_digest(actual, expected.lower()):
+            raise ValueError(
+                f"manifest verification failed: checksum mismatch for {name}"
+            )
+    return manifest
+
+
+def restore_from_manifest(output_dir: str) -> dict[str, Any]:
+    """
+    Verify the manifest, then reconstruct the latest full state from the
+    recorded artifacts (applying incremental diffs in ledger order).
+
+    Raises ValueError if the manifest or any artifact fails verification.
+    """
+    manifest = verify_manifest(output_dir)
+    entries = sorted(
+        manifest["artifacts"],
+        key=lambda e: (e.get("ledger_sequence", 0), e.get("artifact", "")),
+    )
+    state: dict[str, Any] = {}
+    for entry in entries:
+        path = os.path.join(output_dir, entry["artifact"])
+        with open(path, "r", encoding="utf-8") as fh:
+            document = json.load(fh)
+        snap_state = validate_snapshot_integrity(document)
+        if entry.get("mode") == "incremental":
+            flat = _flatten_state(state)
+            flat.update(_flatten_state(snap_state))
+            state = _unflatten_state(flat)
+        else:
+            state = snap_state
+    return state
+
+
+def write_incremental_snapshot(
+    snap: dict[str, Any],
+    contract_id: str,
+    ledger_sequence: int,
+    output_dir: str,
+    previous_state: dict[str, Any] | None,
+    previous_ledger: int | None,
+) -> tuple[str, dict[str, Any]]:
+    """
+    Write an incremental snapshot containing only changed keys and update the
+    manifest.  Returns (filepath, manifest_entry).
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    now_utc = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    contract_prefix = contract_id[:8]
+    filename = (
+        f"escrow_backup_{contract_prefix}_seq{ledger_sequence}_{now_utc}"
+        "_incremental.json"
+    )
+    filepath = os.path.join(output_dir, filename)
+
+    delta = diff_snapshot_state(previous_state, snap)
+    output = export_snapshot(delta, contract_id, ledger_sequence, now_utc)
+    output["_meta"]["mode"] = "incremental"
+    output["_meta"]["capture_range"] = {
+        "from_ledger": previous_ledger,
+        "to_ledger": ledger_sequence,
+    }
+
+    with open(filepath, "w", encoding="utf-8") as fh:
+        json.dump(output, fh, indent=2, default=str)
+
+    entry = build_manifest_entry(
+        filepath=filepath,
+        ledger_sequence=ledger_sequence,
+        schema_version=snap.get("schema_version"),
+        capture_range={
+            "from_ledger": previous_ledger,
+            "to_ledger": ledger_sequence,
+        },
+        mode="incremental",
+    )
+    update_manifest(output_dir, entry)
+    return filepath, entry
+
+
+# ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
 
@@ -432,14 +669,66 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Print the snapshot JSON to stdout instead of writing a file.",
     )
+    p.add_argument(
+        "--incremental",
+        action="store_true",
+        help=(
+            "Capture only keys changed since the previous snapshot recorded in "
+            "the output directory's manifest."
+        ),
+    )
+    p.add_argument(
+        "--verify-manifest",
+        action="store_true",
+        help="Verify the manifest in --output-dir and exit (no RPC calls).",
+    )
+    p.add_argument(
+        "--restore",
+        action="store_true",
+        help=(
+            "Verify the manifest in --output-dir and reconstruct the latest "
+            "state (no RPC calls)."
+        ),
+    )
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
 
-    print(f"Connecting to RPC: {args.rpc_url}", file=sys.stderr)
-    server = SorobanServer(args.rpc_url)
+    # Fail-fast configuration validation for RPC/network settings.
+    try:
+        cfg = load_config(
+            overrides={
+                "rpc_url": args.rpc_url,
+                "network_passphrase": args.network_passphrase,
+            }
+        )
+    except ConfigError as exc:
+        print(f"ERROR: invalid configuration:\n{exc}", file=sys.stderr)
+        sys.exit(2)
+
+    if args.verify_manifest:
+        try:
+            verify_manifest(args.output_dir)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print("✓ Manifest verified.", file=sys.stderr)
+        return
+
+    if args.restore:
+        try:
+            state = restore_from_manifest(args.output_dir)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(1)
+        json.dump(state, sys.stdout, indent=2, default=str)
+        print()
+        return
+
+    print(f"Connecting to RPC: {cfg.rpc_url}", file=sys.stderr)
+    server = SorobanServer(cfg.rpc_url)
 
     # Fetch latest ledger for provenance metadata.
     try:
@@ -457,7 +746,7 @@ def main() -> None:
     snap = build_snapshot(
         server=server,
         contract_id=args.contract_id,
-        network_passphrase=args.network_passphrase,
+        network_passphrase=cfg.network_passphrase,
         investor_addresses=args.investors,
     )
 
@@ -484,8 +773,42 @@ def main() -> None:
         }
         json.dump(output, sys.stdout, indent=2, default=str)
         print()
+    elif args.incremental:
+        manifest = load_manifest(args.output_dir)
+        previous_state = None
+        previous_ledger = None
+        if manifest and manifest.get("artifacts"):
+            try:
+                previous_state = restore_from_manifest(args.output_dir)
+                previous_ledger = max(
+                    a.get("ledger_sequence", 0) for a in manifest["artifacts"]
+                )
+            except ValueError as exc:
+                print(f"ERROR: cannot load previous snapshot: {exc}", file=sys.stderr)
+                sys.exit(1)
+        filepath, entry = write_incremental_snapshot(
+            snap=snap,
+            contract_id=args.contract_id,
+            ledger_sequence=ledger_seq,
+            output_dir=args.output_dir,
+            previous_state=previous_state,
+            previous_ledger=previous_ledger,
+        )
+        print(
+            f"✓ Incremental snapshot written to: {filepath} "
+            f"(sha256={entry['sha256']})",
+            file=sys.stderr,
+        )
     else:
         filepath = write_snapshot(snap, args.contract_id, ledger_seq, args.output_dir)
+        entry = build_manifest_entry(
+            filepath=filepath,
+            ledger_sequence=ledger_seq,
+            schema_version=snap.get("schema_version"),
+            capture_range={"from_ledger": ledger_seq, "to_ledger": ledger_seq},
+            mode="full",
+        )
+        update_manifest(args.output_dir, entry)
         print(f"✓ Snapshot written to: {filepath}", file=sys.stderr)
 
 

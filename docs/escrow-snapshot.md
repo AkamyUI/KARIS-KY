@@ -65,3 +65,11 @@ The `closed_at_ledger_timestamp` and `closed_at_ledger_sequence` fields are capt
 4. **State-Machine Misuse**: Funding after close is rejected by the `status == 0` funding guard before contribution or snapshot state can be mutated.
 5. **Overflow and Amount Guards**: Funding uses positive amount checks and checked arithmetic before writing `funded_amount` or contribution records.
 6. **Token Economics and Assumptions**: As detailed in `escrow/src/external_calls.rs`, this contract strictly assumes standard SEP-41 token mechanics. Malicious, rebasing, or fee-on-transfer (FOT) tokens are **explicitly out of scope** and will trigger safe-failure panics at the balance-check boundaries. This ensures that the `total_principal` captured in the snapshot matches standard token accounting assumptions, preserving the integrity of off-chain payout calculations.
+
+## Backup, Incremental Capture, and Restore
+
+Off-chain backups of escrow state are produced by `backend/backup_escrow_state.py`. In addition to full snapshots, the tool supports an **incremental capture mode** keyed by a ledger/version watermark: only keys that changed since the last captured watermark are written, and each capture emits a manifest listing every artifact, its `sha256` checksum, the schema version, and the capture range (ledger/version watermark bounds).
+
+Manifests are verified before any restore. A restore is refused if an artifact is missing, its checksum does not match the manifest, or the manifest's schema version or capture range is inconsistent with the requested restore point. This prevents silently restoring tampered or truncated state.
+
+For the exact commands and a recorded end-to-end restore rehearsal (timestamps and checksums), see [`docs/RESTORE_DRILL.md`](RESTORE_DRILL.md). A scheduled weekly CI job validates that backup and restore succeed against a freshly deployed contract, including a tampered-manifest negative case.

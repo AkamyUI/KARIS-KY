@@ -353,6 +353,61 @@ if (preflight.recommendation === "migration_recommended") {
 the migration without submitting it. Both migration methods preserve contract errors
 90–93 for callers to handle; see the [error handling guide](docs/error-handling.md).
 
+## Canonical SDK Package
+
+`sdk-ts/` is the single maintained TypeScript SDK for karis-ky. The legacy `sdk/` package (`@karis-ky/escrow-sdk` with its own `src/`, manifest, lockfile, and CI loop) has been removed; see the ADR in `docs/adr/` for the decision and the gap matrix. If you were importing from the old package, the migration is a path change only:
+
+```diff
+-import { EscrowClient } from "@karis-ky/escrow-sdk";
++import { EscrowClient } from "@karis-ky/escrow-sdk"; // resolved from sdk-ts/
+```
+
+All capabilities that existed only in `sdk/` were ported with tests into `sdk-ts/`; anything not ported is recorded as dropped with rationale in the ADR.
+
+## Generated Client Surface
+
+The typed client surface is generated from `spec.json` so the bindings can never drift from the contract ABI. Hand-written logic (retries, events parsing, delegation, batch helpers) lives in separate modules and is never overwritten by the generator.
+
+### Regenerating
+
+```bash
+# Regenerate spec.json from the built contract, then regenerate the typed surface
+python3 scripts/generate_spec.py
+npm run generate:sdk
+```
+
+The generator emits versioned files (method signatures, argument/result types, and constants) into `src/generated/`. Every generated file starts with a header marking it as machine-produced:
+
+```typescript
+// AUTO-GENERATED FROM spec.json — DO NOT EDIT BY HAND.
+// Regenerate with: npm run generate:sdk
+```
+
+Do not edit generated files directly; change `spec.json` (or the generator) and re-run the command above.
+
+### Drift gate
+
+CI runs the generator and fails if the committed generated files differ from the freshly generated output, printing the diff. Locally, reproduce the check with:
+
+```bash
+npm run generate:sdk && git diff --exit-code src/generated/
+```
+
+### Coverage validation
+
+`scripts/validate_sdk_coverage.py` asserts bidirectional completeness between `spec.json` and the generated surface:
+
+- every spec entrypoint has a corresponding generated method, and
+- every generated method resolves to an entrypoint in `spec.json`.
+
+Run it directly or via CI:
+
+```bash
+python3 scripts/validate_sdk_coverage.py
+```
+
+A missing or orphaned method fails the check with an actionable diff naming the offending entrypoint.
+
 ## Building from Source
 
 ```bash

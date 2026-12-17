@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 
+try:
+    from .config import get_config
+except ImportError:  # pragma: no cover - direct script execution
+    from config import get_config
 
-SUPPORTED_CONTRACT_SCHEMA_MIN = int(
-    os.environ.get("ESCROW_SUPPORTED_SCHEMA_MIN", "7")
-)
-SUPPORTED_CONTRACT_SCHEMA_MAX = int(
-    os.environ.get("ESCROW_SUPPORTED_SCHEMA_MAX", "7")
-)
+
+def _schema_bounds() -> tuple[int, int]:
+    config = get_config()
+    return config.escrow_supported_schema_min, config.escrow_supported_schema_max
+
+
+SUPPORTED_CONTRACT_SCHEMA_MIN, SUPPORTED_CONTRACT_SCHEMA_MAX = _schema_bounds()
 
 
 class UnsupportedContractVersionError(RuntimeError):
