@@ -331,4 +331,8 @@ migration note in [`sdk/README.md`](sdk/README.md)).
 The `SCHEMA_VERSION` constant in `escrow/src/lib.rs` is stored on-chain under
 `DataKey::Version` at [`init`] and is the
 
-/* … truncated 2889 chars — edit only what you need near the top … */
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor guide:
+toolchain setup, local stack, test commands, drift gates, branch conventions,
+and issue taxonomy.
+
+This project is released under the MIT license.
