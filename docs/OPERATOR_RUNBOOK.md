@@ -568,6 +568,26 @@ Operators should set up alerts for:
 See [`docs/DEPLOYER_SECURITY.md`](DEPLOYER_SECURITY.md) §3.1 for event
 monitoring setup.
 
+### Prometheus alert thresholds (concrete metric names)
+
+The backend exposes Prometheus metrics at `/metrics` (see
+[`docs/escrow-indexer.md`](escrow-indexer.md) for the full metric catalogue).
+Alert rules should reference the following series:
+
+| Signal | Metric | Suggested threshold |
+|--------|--------|---------------------|
+| Ingestion drops | `escrow_ingestion_dropped_total` | `increase(escrow_ingestion_dropped_total[5m]) > 0` |
+| Cursor lag | `escrow_cursor_lag_seconds` | `> 60` for 5m |
+| RPC breaker open | `escrow_rpc_breaker_state` | `== 1` for 2m |
+| RPC retries | `escrow_rpc_retries_total` | `rate(escrow_rpc_retries_total[5m]) > 1` |
+| HTTP latency | `escrow_http_request_duration_seconds` | p95 `> 1.0` for 10m |
+| HTTP 5xx rate | `escrow_http_requests_total{status=~"5.."}` | `rate(...[5m]) > 0.05` |
+| Contract errors | `escrow_contract_errors_total` | `increase(...[5m]) > 0` for critical codes |
+
+A ready-to-import Grafana dashboard is committed at
+[`docs/grafana-escrow-dashboard.json`](grafana-escrow-dashboard.json).
+=======
+
 ---
 
 ## 9. Security notes for operators
