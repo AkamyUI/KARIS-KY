@@ -71,6 +71,726 @@ function formatCountdown(msRemaining) {
 // Freeze status (existing behaviour, preserved)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Error architecture (#1113)
+// ---------------------------------------------------------------------------
+
+/**
+ * Every EscrowErrorCode known to the SDK (sdk-ts/src/types.ts) and the error
+ * constants in sdk-ts/src/constants.ts. The mapper below must contain an entry
+ * for each of these; the coverage test enumerates this list and fails CI when
+ * a code has no user-facing copy.
+ */
+export const ESCROW_ERROR_CODES = Object.freeze([
+  'EscrowNotFound',
+  'EscrowAlreadyExists',
+  'InvalidState',
+  'Unauthorized',
+  'InsufficientFunds',
+  'FundingClosed',
+  'FundingDeadlinePassed',
+  'FundingTargetNotMet',
+  'FundingTargetExceeded',
+  'LegalHoldActive',
+  'DisputePaused',
+  'EscrowPaused',
+  'EscrowExpired',
+  'EscrowSettled',
+  'EscrowCancelled',
+  'InvalidAmount',
+  'AmountOverflow',
+  'InvalidMilestone',
+  'MilestoneNotApproved',
+  'MilestoneAlreadyReleased',
+  'InvalidSignature',
+  'NonceReused',
+  'DeadlineNotReached',
+  'SettlementFailed',
+  'WithdrawalFailed',
+  'PayoutClaimFailed',
+  'DustSweepFailed',
+  'TierNotEligible',
+  'TierLimitExceeded',
+  'RateLimited',
+  'RpcBreakerOpen',
+  'RpcUnavailable',
+  'ContractInvocationFailed',
+  'SerializationError',
+  'InvalidArgument',
+  'InternalError'
+]);
+
+/**
+ * Retry classes used by the retry helper and the UI retry affordances.
+ * - 'none'      : never retry automatically; the user must change something.
+ * - 'transient' : bounded automatic retry (RPC breaker open, rate limits).
+ * - 'network'   : bounded automatic retry for transport failures.
+ */
+export const RETRY_CLASS = Object.freeze({
+  NONE: 'none',
+  TRANSIENT: 'transient',
+  NETWORK: 'network'
+});
+
+/**
+ * Plain-language copy derived from docs/escrow-error-messages.md and reviewed
+ * against frontend/ACCESSIBILITY.md (short sentences, no jargon, one action).
+ */
+export const ERROR_COPY = Object.freeze({
+  EscrowNotFound: {
+    title: 'Escrow not found',
+    message: 'We could not find this escrow. It may have been removed or the link may be wrong.',
+    action: 'Check the escrow link and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  EscrowAlreadyExists: {
+    title: 'Escrow already exists',
+    message: 'An escrow with this reference already exists.',
+    action: 'Use a different reference or open the existing escrow.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InvalidState: {
+    title: 'Action not available',
+    message: 'This escrow is not in a state that allows that action.',
+    action: 'Refresh the page to see the latest state.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  Unauthorized: {
+    title: 'Not allowed',
+    message: 'Your account is not allowed to do this.',
+    action: 'Sign in with the right account and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InsufficientFunds: {
+    title: 'Not enough funds',
+    message: 'The account does not have enough funds for this action.',
+    action: 'Add funds and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  FundingClosed: {
+    title: 'Funding is closed',
+    message: 'This escrow is no longer accepting funding.',
+    action: 'No action needed. Funding has ended.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  FundingDeadlinePassed: {
+    title: 'Funding deadline passed',
+    message: 'The funding deadline for this escrow has passed.',
+    action: 'No action needed. Funding has ended.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  FundingTargetNotMet: {
+    title: 'Funding target not met',
+    message: 'The escrow did not reach its funding target in time.',
+    action: 'No action needed. Funds will be returned.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  FundingTargetExceeded: {
+    title: 'Funding target exceeded',
+    message: 'This funding would go over the escrow target.',
+    action: 'Enter a smaller amount and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  LegalHoldActive: {
+    title: 'Legal hold active',
+    message: 'A legal hold is blocking this action.',
+    action: 'Contact support to resolve the legal hold.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  DisputePaused: {
+    title: 'Dispute pause active',
+    message: 'A dispute pause is blocking this action.',
+    action: 'Wait for the dispute to be resolved.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  EscrowPaused: {
+    title: 'Escrow paused',
+    message: 'This escrow is paused and cannot be changed right now.',
+    action: 'Try again later or contact support.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  EscrowExpired: {
+    title: 'Escrow expired',
+    message: 'This escrow has expired.',
+    action: 'No action needed. This escrow is closed.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  EscrowSettled: {
+    title: 'Escrow settled',
+    message: 'This escrow has already been settled.',
+    action: 'No action needed. Settlement is complete.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  EscrowCancelled: {
+    title: 'Escrow cancelled',
+    message: 'This escrow has been cancelled.',
+    action: 'No action needed. This escrow is closed.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InvalidAmount: {
+    title: 'Invalid amount',
+    message: 'The amount entered is not valid.',
+    action: 'Enter a positive amount and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  AmountOverflow: {
+    title: 'Amount too large',
+    message: 'The amount entered is too large.',
+    action: 'Enter a smaller amount and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InvalidMilestone: {
+    title: 'Invalid milestone',
+    message: 'The milestone details are not valid.',
+    action: 'Check the milestone details and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  MilestoneNotApproved: {
+    title: 'Milestone not approved',
+    message: 'This milestone has not been approved yet.',
+    action: 'Wait for approval before continuing.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  MilestoneAlreadyReleased: {
+    title: 'Milestone already paid',
+    message: 'This milestone has already been paid out.',
+    action: 'No action needed. This milestone is complete.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InvalidSignature: {
+    title: 'Signature not valid',
+    message: 'We could not verify the signature for this action.',
+    action: 'Sign the action again and retry.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  NonceReused: {
+    title: 'Request already used',
+    message: 'This request was already submitted.',
+    action: 'Refresh the page and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  DeadlineNotReached: {
+    title: 'Too early',
+    message: 'This action cannot happen until the deadline passes.',
+    action: 'Wait until the deadline and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  SettlementFailed: {
+    title: 'Settlement failed',
+    message: 'We could not settle this escrow.',
+    action: 'Try again. If it keeps failing, contact support.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  WithdrawalFailed: {
+    title: 'Withdrawal failed',
+    message: 'We could not complete the withdrawal.',
+    action: 'Try again. If it keeps failing, contact support.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  PayoutClaimFailed: {
+    title: 'Payout claim failed',
+    message: 'We could not claim this payout.',
+    action: 'Try again. If it keeps failing, contact support.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  DustSweepFailed: {
+    title: 'Cleanup failed',
+    message: 'We could not sweep the remaining balance.',
+    action: 'Try again. If it keeps failing, contact support.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  TierNotEligible: {
+    title: 'Not eligible for this tier',
+    message: 'Your account does not meet the requirements for this tier.',
+    action: 'Check the tier requirements and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  TierLimitExceeded: {
+    title: 'Tier limit reached',
+    message: 'This action would go over your tier limit.',
+    action: 'Reduce the amount or upgrade your tier.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  RateLimited: {
+    title: 'Too many requests',
+    message: 'You are sending requests too quickly.',
+    action: 'Wait a moment and try again.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  RpcBreakerOpen: {
+    title: 'Network temporarily unavailable',
+    message: 'The network service is briefly unavailable.',
+    action: 'We will retry automatically. You can also try again.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  RpcUnavailable: {
+    title: 'Network unavailable',
+    message: 'We could not reach the network service.',
+    action: 'Check your connection and try again.',
+    retryable: true,
+    retryClass: RETRY_CLASS.NETWORK
+  },
+  ContractInvocationFailed: {
+    title: 'Contract call failed',
+    message: 'The contract call did not succeed.',
+    action: 'Try again. If it keeps failing, contact support.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  },
+  SerializationError: {
+    title: 'Unexpected data',
+    message: 'We received data we could not read.',
+    action: 'Refresh the page and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InvalidArgument: {
+    title: 'Invalid input',
+    message: 'Some of the details you entered are not valid.',
+    action: 'Check the details and try again.',
+    retryable: false,
+    retryClass: RETRY_CLASS.NONE
+  },
+  InternalError: {
+    title: 'Something went wrong',
+    message: 'The service hit an unexpected problem.',
+    action: 'Try again. If it keeps failing, contact support.',
+    retryable: true,
+    retryClass: RETRY_CLASS.TRANSIENT
+  }
+});
+
+const NETWORK_ERROR_COPY = Object.freeze({
+  title: 'Connection problem',
+  message: 'We could not reach the service.',
+  action: 'Check your connection and try again.',
+  retryable: true,
+  retryClass: RETRY_CLASS.NETWORK
+});
+
+const UNKNOWN_ERROR_COPY = Object.freeze({
+  title: 'Something went wrong',
+  message: 'An unexpected problem happened.',
+  action: 'Try again. If it keeps failing, contact support.',
+  retryable: false,
+  retryClass: RETRY_CLASS.NONE
+});
+
+/**
+ * Extract a typed error code from an SDK/backend error object.
+ */
+export function extractErrorCode(error) {
+  if (!error) return null;
+  const candidates = [
+    error.code,
+    error.errorCode,
+    error.error_code,
+    error?.details?.code,
+    error?.cause?.code,
+    error?.response?.code
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.length > 0) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Map any error (typed contract error, SDK failure, network failure) to
+ * user-facing copy with a recommended action and retry metadata.
+ */
+export function mapError(error) {
+  const code = extractErrorCode(error);
+  if (code && Object.prototype.hasOwnProperty.call(ERROR_COPY, code)) {
+    return { code, ...ERROR_COPY[code] };
+  }
+
+  const status = error?.status ?? error?.statusCode ?? error?.response?.status;
+  if (status === 429) {
+    return { code: 'RateLimited', ...ERROR_COPY.RateLimited };
+  }
+  if (status === 503 || status === 502 || status === 504) {
+    return { code: 'RpcUnavailable', ...NETWORK_ERROR_COPY };
+  }
+
+  const name = error?.name ?? '';
+  if (name === 'TypeError' || name === 'NetworkError' || error instanceof TypeError) {
+    return { code: null, ...NETWORK_ERROR_COPY };
+  }
+
+  return { code: code ?? null, ...UNKNOWN_ERROR_COPY };
+}
+
+// ---------------------------------------------------------------------------
+// Bounded retry helper honoring Retry-After / 429 headers (#1113)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_RETRY_OPTIONS = Object.freeze({
+  maxAttempts: 4,
+  baseDelayMs: 250,
+  maxDelayMs: 8000,
+  jitter: 0.2
+});
+
+export function parseRetryAfterMs(headers, now = Date.now()) {
+  if (!headers) return null;
+  const get = (name) => {
+    if (typeof headers.get === 'function') return headers.get(name);
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key ? headers[key] : null;
+  };
+  const retryAfter = get('Retry-After');
+  if (retryAfter != null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+    const dateMs = Date.parse(retryAfter);
+    if (Number.isFinite(dateMs)) return Math.max(0, dateMs - now);
+  }
+  const reset = get('X-RateLimit-Reset');
+  if (reset != null) {
+    const resetSeconds = Number(reset);
+    if (Number.isFinite(resetSeconds)) {
+      const resetMs = resetSeconds > 1e12 ? resetSeconds : resetSeconds * 1000;
+      return Math.max(0, resetMs - now);
+    }
+  }
+  return null;
+}
+
+export function computeBackoffDelay(attempt, options = {}) {
+  const { baseDelayMs, maxDelayMs, jitter } = { ...DEFAULT_RETRY_OPTIONS, ...options };
+  const exp = Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempt - 1));
+  const jitterAmount = exp * jitter;
+  return Math.max(0, exp - jitterAmount + Math.random() * jitterAmount * 2);
+}
+
+export async function withRetry(fn, options = {}) {
+  const opts = { ...DEFAULT_RETRY_OPTIONS, ...options };
+  const sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let attempt = 0;
+  let lastError;
+
+  while (attempt < opts.maxAttempts) {
+    attempt += 1;
+    try {
+      return await fn({ attempt });
+    } catch (error) {
+      lastError = error;
+      const mapped = mapError(error);
+      const retryable = opts.retryable ?? mapped.retryable;
+      if (!retryable || attempt >= opts.maxAttempts) break;
+
+      const headerDelay = parseRetryAfterMs(error?.headers ?? error?.response?.headers);
+      const delay = headerDelay != null
+        ? Math.min(opts.maxDelayMs, headerDelay)
+        : computeBackoffDelay(attempt, opts);
+      if (opts.onRetry) opts.onRetry({ attempt, delay, error, mapped });
+      await sleep(delay);
+    }
+  }
+  throw lastError;
+}
+
+// ---------------------------------------------------------------------------
+// Per-zone error boundaries (#1113)
+// ---------------------------------------------------------------------------
+
+export class ZoneErrorBoundary {
+  constructor({ name, container, onRetry } = {}) {
+    this.name = name ?? 'zone';
+    this.container = container;
+    this.onRetry = onRetry;
+    this.hasError = false;
+  }
+
+  renderFallback(error) {
+    const copy = mapError(error);
+    if (!this.container) return copy;
+    this.container.replaceChildren();
+    const wrapper = document.createElement('div');
+    wrapper.className = 'zone-error';
+    wrapper.setAttribute('role', 'alert');
+
+    const title = document.createElement('strong');
+    title.textContent = copy.title;
+    const message = document.createElement('p');
+    message.textContent = copy.message;
+    const action = document.createElement('p');
+    action.textContent = copy.action;
+    wrapper.append(title, message, action);
+
+    if (copy.retryable && this.onRetry) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Try again';
+      button.addEventListener('click', () => this.retry());
+      wrapper.append(button);
+    }
+    this.container.append(wrapper);
+    return copy;
+  }
+
+  async run(renderFn) {
+    try {
+      const result = await renderFn();
+      this.hasError = false;
+      return result;
+    } catch (error) {
+      this.hasError = true;
+      this.lastError = error;
+      this.renderFallback(error);
+      return null;
+    }
+  }
+
+  async retry() {
+    if (!this.onRetry) return null;
+    return this.run(() => this.onRetry());
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Data layer: per-class freshness, coalescing, stale-while-error (#1116)
+// ---------------------------------------------------------------------------
+
+export const READ_CLASS = Object.freeze({
+  POSITIONS: 'positions',
+  TIER_TABLES: 'tierTables',
+  AGGREGATES: 'aggregates'
+});
+
+export const FRESHNESS_POLICY = Object.freeze({
+  [READ_CLASS.POSITIONS]: { ttlMs: 1000, staleWhileError: true },
+  [READ_CLASS.TIER_TABLES]: { ttlMs: Infinity, staleWhileError: true },
+  [READ_CLASS.AGGREGATES]: { ttlMs: 5000, staleWhileError: true }
+});
+
+export class DataLayer {
+  constructor({ fetcher, now = () => Date.now(), policy = FRESHNESS_POLICY } = {}) {
+    this.fetcher = fetcher ?? ((url, init) => fetch(url, init));
+    this.now = now;
+    this.policy = policy;
+    this.cache = new Map();
+    this.inFlight = new Map();
+  }
+
+  signature(url, init) {
+    return `${init?.method ?? 'GET'} ${url}`;
+  }
+
+  async read({ url, init, readClass = READ_CLASS.AGGREGATES, force = false }) {
+    const key = this.signature(url, init);
+    const policy = this.policy[readClass] ?? this.policy[READ_CLASS.AGGREGATES];
+    const cached = this.cache.get(key);
+    const now = this.now();
+
+    if (!force && cached && now - cached.fetchedAt < policy.ttlMs) {
+      return { data: cached.data, stale: false, fromCache: true };
+    }
+
+    if (this.inFlight.has(key)) {
+      return this.inFlight.get(key);
+    }
+
+    const request = (async () => {
+      try {
+        const response = await this.fetcher(url, init);
+        if (!response.ok) {
+          const error = new Error(`Request failed (${response.status}).`);
+          error.status = response.status;
+          error.headers = response.headers;
+          throw error;
+        }
+        const data = await response.json();
+        const fetchedAt = this.now();
+        const cacheControl = response.headers?.get?.('Cache-Control') ?? '';
+        const maxAgeMatch = /max-age=(\d+)/.exec(cacheControl);
+        const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : policy.ttlMs;
+        this.cache.set(key, { data, fetchedAt, ttlMs });
+        return { data, stale: false, fromCache: false };
+      } catch (error) {
+        if (policy.staleWhileError && cached) {
+          return { data: cached.data, stale: true, fromCache: true, error };
+        }
+        throw error;
+      } finally {
+        this.inFlight.delete(key);
+      }
+    })();
+
+    this.inFlight.set(key, request);
+    return request;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shared state components (#1116)
+// ---------------------------------------------------------------------------
+
+export function renderState(container, state, { data, error, onRetry } = {}) {
+  if (!container) return;
+  container.replaceChildren();
+  const wrapper = document.createElement('div');
+  wrapper.className = `state state-${state}`;
+  wrapper.setAttribute('role', state === 'error' ? 'alert' : 'status');
+
+  if (state === 'loading') {
+    wrapper.textContent = 'Loading…';
+  } else if (state === 'empty') {
+    wrapper.textContent = 'Nothing to show yet.';
+  } else if (state === 'error') {
+    const copy = mapError(error);
+    const title = document.createElement('strong');
+    title.textContent = copy.title;
+    const message = document.createElement('p');
+    message.textContent = copy.message;
+    const action = document.createElement('p');
+    action.textContent = copy.action;
+    wrapper.append(title, message, action);
+    if (copy.retryable && onRetry) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Try again';
+      button.addEventListener('click', onRetry);
+      wrapper.append(button);
+    }
+  } else {
+    wrapper.textContent = data ?? '';
+  }
+  container.append(wrapper);
+}
+
+// ---------------------------------------------------------------------------
+// Subscription module: optimistic funding progress + reconciliation (#1114)
+// ---------------------------------------------------------------------------
+
+export class FundingSubscription {
+  constructor({
+    escrowId,
+    streamUrl,
+    aggregateUrl,
+    fetcher,
+    onUpdate,
+    onDivergence,
+    reconnect = { baseDelayMs: 500, maxDelayMs: 15000, jitter: 0.3 },
+    reconcileIntervalMs = 10000,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  } = {}) {
+    this.escrowId = escrowId;
+    this.streamUrl = streamUrl;
+    this.aggregateUrl = aggregateUrl;
+    this.fetcher = fetcher ?? ((url, init) => fetch(url, init));
+    this.onUpdate = onUpdate ?? (() => {});
+    this.onDivergence = onDivergence ?? (() => {});
+    this.reconnect = reconnect;
+    this.reconcileIntervalMs = reconcileIntervalMs;
+    this.sleep = sleep;
+    this.optimisticTotal = 0;
+    this.authoritativeTotal = null;
+    this.stopped = false;
+    this.attempt = 0;
+  }
+
+  applyEvent(event) {
+    if (!event || event.escrowId !== this.escrowId) return;
+    if (event.type === 'FundReceived' || event.type === 'EscrowFunded') {
+      this.optimisticTotal += Number(event.amount ?? 0);
+    } else if (event.type === 'BatchFundCompleted') {
+      this.optimisticTotal += Number(event.totalAmount ?? 0);
+    } else {
+      return;
+    }
+    this.onUpdate({ total: this.optimisticTotal, authoritative: false });
+  }
+
+  async reconcile() {
+    const response = await this.fetcher(this.aggregateUrl);
+    if (!response.ok) {
+      const error = new Error(`Aggregate read failed (${response.status}).`);
+      error.status = response.status;
+      error.headers = response.headers;
+      throw error;
+    }
+    const payload = await response.json();
+    const authoritative = Number(payload.total ?? payload.amount ?? 0);
+    if (this.authoritativeTotal !== null && authoritative !== this.optimisticTotal) {
+      this.onDivergence({
+        escrowId: this.escrowId,
+        optimistic: this.optimisticTotal,
+        authoritative
+      });
+    }
+    this.authoritativeTotal = authoritative;
+    this.optimisticTotal = authoritative;
+    this.onUpdate({ total: authoritative, authoritative: true });
+    return authoritative;
+  }
+
+  async connect() {
+    while (!this.stopped) {
+      try {
+        const response = await this.fetcher(this.streamUrl);
+        if (!response.ok) {
+          const error = new Error(`Event stream failed (${response.status}).`);
+          error.status = response.status;
+          error.headers = response.headers;
+          throw error;
+        }
+        this.attempt = 0;
+        const events = await response.json();
+        for (const event of Array.isArray(events) ? events : []) {
+          this.applyEvent(event);
+        }
+        await this.reconcile();
+      } catch (error) {
+        if (this.stopped) break;
+        this.attempt += 1;
+        const delay = computeBackoffDelay(this.attempt, this.reconnect);
+        await this.sleep(delay);
+      }
+    }
+  }
+
+  stop() {
+    this.stopped = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Views
+// ---------------------------------------------------------------------------
+
 function renderFreezeStatus(status) {
   if (
     typeof status?.legal_hold_active !== 'boolean'
@@ -104,451 +824,56 @@ function renderFreezeStatus(status) {
     : '<p class="freeze-clear">No active legal hold or dispute pause.</p>';
 }
 
-// ---------------------------------------------------------------------------
-// Dashboard components
-// ---------------------------------------------------------------------------
+export function createApp({ fetcher, now } = {}) {
+  const dataLayer = new DataLayer({ fetcher, now });
 
-const PROJECTION_DISCLAIMER =
-  'Projections are estimates computed with integer base-unit arithmetic and half-up rounding '
-  + 'per docs/escrow-numeric-model.md. Actual payouts may differ with settlement timing and fees.';
+  async function loadStatus() {
+    const statusEl = document.getElementById('status');
+    const freezeStatusEl = document.getElementById('freeze-status');
 
-function renderLoadingState(label) {
-  return `
-    <div class="component-state loading" role="status" aria-live="polite" aria-busy="true">
-      <span class="spinner" aria-hidden="true"></span>
-      <span>Loading ${escapeHtml(label)}…</span>
-    </div>
-  `;
-}
-
-function renderEmptyState(label) {
-  return `
-    <div class="component-state empty" role="status">
-      <p>No ${escapeHtml(label)} available yet.</p>
-    </div>
-  `;
-}
-
-function renderErrorState(label, message) {
-  return `
-    <div class="component-state error" role="alert">
-      <p>Unable to load ${escapeHtml(label)}: ${escapeHtml(message)}</p>
-    </div>
-  `;
-}
-
-function renderPositionCard(state) {
-  const heading = '<h2 id="position-card-title">Your position</h2>';
-  if (state.status === 'loading') {
-    return `<section class="card position-card" aria-labelledby="position-card-title">${heading}${renderLoadingState('position')}</section>`;
-  }
-  if (state.status === 'error') {
-    return `<section class="card position-card" aria-labelledby="position-card-title">${heading}${renderErrorState('position', state.error)}</section>`;
-  }
-  const position = state.data;
-  if (!position) {
-    return `<section class="card position-card" aria-labelledby="position-card-title">${heading}${renderEmptyState('position')}</section>`;
-  }
-
-  const contribution = formatAmount(position.contribution, { symbol: position.assetSymbol || '' });
-  const tier = position.effectiveYieldTier ?? position.tier ?? '—';
-
-  return `
-    <section class="card position-card" aria-labelledby="position-card-title">
-      ${heading}
-      <dl class="metric-list">
-        <div class="metric">
-          <dt>Contribution</dt>
-          <dd data-testid="position-contribution">${escapeHtml(contribution)}</dd>
-        </div>
-        <div class="metric">
-          <dt>Effective yield tier</dt>
-          <dd data-testid="position-tier">${escapeHtml(tier)}</dd>
-        </div>
-      </dl>
-    </section>
-  `;
-}
-
-function renderTierCard(state) {
-  const heading = '<h2 id="tier-card-title">Yield tier</h2>';
-  if (state.status === 'loading') {
-    return `<section class="card tier-card" aria-labelledby="tier-card-title">${heading}${renderLoadingState('tier')}</section>`;
-  }
-  if (state.status === 'error') {
-    return `<section class="card tier-card" aria-labelledby="tier-card-title">${heading}${renderErrorState('tier', state.error)}</section>`;
-  }
-  const tier = state.data;
-  if (!tier) {
-    return `<section class="card tier-card" aria-labelledby="tier-card-title">${heading}${renderEmptyState('tier')}</section>`;
-  }
-
-  const expectedBps = toBigInt(tier.expectedYieldBps);
-  const effectiveBps = toBigInt(tier.effectiveYieldBps);
-  const slippageBps = expectedBps - effectiveBps;
-  const slippageIndicator = slippageBps > 0n
-    ? `<span class="slippage-indicator negative" data-testid="tier-slippage">Slippage: -${escapeHtml(slippageBps.toString())} bps</span>`
-    : '<span class="slippage-indicator none" data-testid="tier-slippage">No slippage</span>';
-
-  return `
-    <section class="card tier-card" aria-labelledby="tier-card-title">
-      ${heading}
-      <dl class="metric-list">
-        <div class="metric">
-          <dt>Expected yield</dt>
-          <dd data-testid="tier-expected">${escapeHtml((Number(expectedBps) / 100).toFixed(2))}%</dd>
-        </div>
-        <div class="metric">
-          <dt>Effective yield</dt>
-          <dd data-testid="tier-effective">${escapeHtml((Number(effectiveBps) / 100).toFixed(2))}%</dd>
-        </div>
-      </dl>
-      ${slippageIndicator}
-    </section>
-  `;
-}
-
-function renderClaimAvailabilityPanel(state, now = Date.now()) {
-  const heading = '<h2 id="claim-panel-title">Claim availability</h2>';
-  if (state.status === 'loading') {
-    return `<section class="card claim-panel" aria-labelledby="claim-panel-title">${heading}${renderLoadingState('claim availability')}</section>`;
-  }
-  if (state.status === 'error') {
-    return `<section class="card claim-panel" aria-labelledby="claim-panel-title">${heading}${renderErrorState('claim availability', state.error)}</section>`;
-  }
-  const claim = state.data;
-  if (!claim) {
-    return `<section class="card claim-panel" aria-labelledby="claim-panel-title">${heading}${renderEmptyState('claim availability')}</section>`;
-  }
-
-  const freeze = state.freeze || { legal_hold_active: false, dispute_paused: false };
-  const blocked = freeze.legal_hold_active || freeze.dispute_paused;
-  const claimNotBefore = claim.claim_not_before ? Date.parse(claim.claim_not_before) : null;
-  const msRemaining = claimNotBefore ? claimNotBefore - now : 0;
-  const settled = Boolean(claim.settled);
-  const claimed = Boolean(claim.claimed);
-
-  let statusText;
-  let statusClass;
-  if (claimed) {
-    statusText = 'Payout claimed';
-    statusClass = 'claimed';
-  } else if (freeze.legal_hold_active) {
-    statusText = 'Blocked by legal hold';
-    statusClass = 'blocked';
-  } else if (freeze.dispute_paused) {
-    statusText = 'Blocked by dispute pause';
-    statusClass = 'blocked';
-  } else if (!settled) {
-    statusText = 'Awaiting settlement';
-    statusClass = 'pending';
-  } else if (msRemaining > 0) {
-    statusText = formatCountdown(msRemaining);
-    statusClass = 'pending';
-  } else {
-    statusText = 'Available now';
-    statusClass = 'available';
-  }
-
-  const claimable = !claimed && !blocked && settled && msRemaining <= 0;
-
-  return `
-    <section class="card claim-panel" aria-labelledby="claim-panel-title">
-      ${heading}
-      <p class="claim-status ${statusClass}" data-testid="claim-status" role="status">${escapeHtml(statusText)}</p>
-      <dl class="metric-list">
-        <div class="metric">
-          <dt>Settlement state</dt>
-          <dd data-testid="claim-settlement">${settled ? 'Settled' : 'Not settled'}</dd>
-        </div>
-        <div class="metric">
-          <dt>Claim not before</dt>
-          <dd data-testid="claim-not-before">${escapeHtml(claim.claim_not_before || '—')}</dd>
-        </div>
-      </dl>
-      <button type="button" class="action-button" data-action="claim" ${claimable ? '' : 'disabled'} aria-disabled="${claimable ? 'false' : 'true'}">Claim payout</button>
-    </section>
-  `;
-}
-
-function renderFundingProgress(state) {
-  const heading = '<h2 id="funding-progress-title">Funding progress</h2>';
-  if (state.status === 'loading') {
-    return `<section class="card funding-progress" aria-labelledby="funding-progress-title">${heading}${renderLoadingState('funding progress')}</section>`;
-  }
-  if (state.status === 'error') {
-    return `<section class="card funding-progress" aria-labelledby="funding-progress-title">${heading}${renderErrorState('funding progress', state.error)}</section>`;
-  }
-  const progress = state.data;
-  if (!progress) {
-    return `<section class="card funding-progress" aria-labelledby="funding-progress-title">${heading}${renderEmptyState('funding progress')}</section>`;
-  }
-
-  const funded = toBigInt(progress.fundedAmount);
-  const target = toBigInt(progress.targetAmount);
-  const pct = target > 0n ? Number((funded * 10000n) / target) / 100 : 0;
-  const clampedPct = Math.max(0, Math.min(100, pct));
-
-  return `
-    <section class="card funding-progress" aria-labelledby="funding-progress-title">
-      ${heading}
-      <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${clampedPct.toFixed(2)}" aria-label="Funding progress">
-        <div class="progress-fill" style="width: ${clampedPct.toFixed(2)}%"></div>
-      </div>
-      <p data-testid="funding-progress-text">${escapeHtml(formatAmount(funded))} of ${escapeHtml(formatAmount(target))} funded (${clampedPct.toFixed(2)}%)</p>
-    </section>
-  `;
-}
-
-function renderPayoutProjection(contribution, effectiveYieldBps) {
-  const payout = projectPayout(contribution, effectiveYieldBps);
-  return `
-    <section class="card payout-projection" aria-labelledby="projection-title">
-      <h2 id="projection-title">Projected payout</h2>
-      <p data-testid="projection-amount">${escapeHtml(formatAmount(payout))}</p>
-      <p class="disclaimer" data-testid="projection-disclaimer">${escapeHtml(PROJECTION_DISCLAIMER)}</p>
-    </section>
-  `;
-}
-
-// ---------------------------------------------------------------------------
-// Wallet adapter (public-key + signing delegation only; no secrets)
-// ---------------------------------------------------------------------------
-
-function createMockWallet({ publicKey = 'GMOCKPUBLICKEY0000000000000000000000000000000000000000', behavior = 'success' } = {}) {
-  const submissions = [];
-  return {
-    id: 'mock',
-    async isConnected() { return true; },
-    async getPublicKey() { return publicKey; },
-    async signAndSubmit(tx) {
-      if (behavior === 'reject') {
-        const err = new Error('User rejected the request');
-        err.code = 'USER_REJECTED';
-        throw err;
+    const statusBoundary = new ZoneErrorBoundary({
+      name: 'status',
+      container: statusEl,
+      onRetry: loadStatus
+    });
+    await statusBoundary.run(async () => {
+      renderState(statusEl, 'loading');
+      const { data: payload } = await dataLayer.read({
+        url: `${BACKEND_URL}/api/health`,
+        readClass: READ_CLASS.AGGREGATES
+      });
+      statusEl.replaceChildren();
+      const contracts = Array.isArray(payload.contracts) ? payload.contracts.join(', ') : '';
+      for (const [label, value] of [
+        ['Backend status:', payload.status],
+        ['Service:', payload.service],
+        ['Contracts:', contracts]
+      ]) {
+        const strong = document.createElement('strong');
+        strong.textContent = label;
+        statusEl.append(strong, document.createTextNode(` ${String(value ?? '')}`));
+        if (label !== 'Contracts:') statusEl.append(document.createElement('br'));
       }
-      if (behavior === 'not-verified') {
-        const err = new Error('Investor is not verified');
-        err.code = 'NOT_VERIFIED';
-        throw err;
-      }
-      if (behavior === 'hold-blocked') {
-        const err = new Error('Operation blocked by legal hold');
-        err.code = 'HOLD_BLOCKED';
-        throw err;
-      }
-      if (behavior === 'slippage') {
-        const err = new Error('Slippage tolerance exceeded');
-        err.code = 'SLIPPAGE_EXCEEDED';
-        throw err;
-      }
-      const hash = `mock-tx-${submissions.length + 1}`;
-      submissions.push({ tx, hash });
-      return { hash };
-    },
-    getSubmissions() { return submissions.slice(); }
-  };
-}
+    });
 
-function createFreighterWallet() {
-  return {
-    id: 'freighter',
-    async isConnected() {
-      return typeof window !== 'undefined' && Boolean(window.freighterApi);
-    },
-    async getPublicKey() {
-      if (!window.freighterApi) throw new Error('Freighter wallet not available');
-      return window.freighterApi.getPublicKey();
-    },
-    async signAndSubmit(tx) {
-      if (!window.freighterApi) throw new Error('Freighter wallet not available');
-      const signed = await window.freighterApi.signTransaction(tx, { network: 'TESTNET' });
-      return { hash: signed };
-    }
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Typed error surfaces (mirrors sdk-ts/src/client.ts error map)
-// ---------------------------------------------------------------------------
-
-const SDK_ERROR_MESSAGES = {
-  USER_REJECTED: 'Transaction was rejected in your wallet.',
-  NOT_VERIFIED: 'Your investor account is not verified for this action.',
-  HOLD_BLOCKED: 'This action is blocked by an active legal hold or dispute pause.',
-  SLIPPAGE_EXCEEDED: 'Slippage tolerance exceeded; adjust the amount and retry.',
-  INSUFFICIENT_FUNDS: 'Insufficient balance for this action.',
-  UNKNOWN: 'The transaction could not be completed.'
-};
-
-function renderTypedError(error) {
-  const code = error?.code && SDK_ERROR_MESSAGES[error.code] ? error.code : 'UNKNOWN';
-  return `
-    <div class="tx-error" role="alert" data-error-code="${escapeHtml(code)}">
-      <strong>${escapeHtml(code)}</strong>
-      <p>${escapeHtml(SDK_ERROR_MESSAGES[code])}</p>
-    </div>
-  `;
-}
-
-// ---------------------------------------------------------------------------
-// Mutating flows: claim, delegate set/revoke, reinvest
-// ---------------------------------------------------------------------------
-
-async function pollTransactionStatus(hash, { fetchImpl = fetch, backendUrl = BACKEND_URL, attempts = 10, intervalMs = 500 } = {}) {
-  for (let i = 0; i < attempts; i += 1) {
-    const response = await fetchImpl(`${backendUrl}/api/transactions/${encodeURIComponent(hash)}`);
-    if (response.ok) {
-      const payload = await response.json();
-      if (payload.status === 'confirmed' || payload.status === 'failed') return payload;
-    }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-  return { status: 'pending', hash };
-}
-
-function preflightValidate(action, params, limits = {}) {
-  if (action === 'claim' && limits.claimable === false) {
-    const err = new Error('Claim not available');
-    err.code = 'HOLD_BLOCKED';
-    throw err;
-  }
-  if (action === 'reinvest' && limits.maxReinvest && toBigInt(params.amount) > toBigInt(limits.maxReinvest)) {
-    const err = new Error('Reinvest amount exceeds limit');
-    err.code = 'SLIPPAGE_EXCEEDED';
-    throw err;
-  }
-  if (action === 'delegate' && params.address && !/^G[A-Z0-9]{55}$/.test(params.address)) {
-    const err = new Error('Invalid delegate address');
-    err.code = 'UNKNOWN';
-    throw err;
-  }
-}
-
-async function executeFlow(action, params, { wallet, limits = {}, fetchImpl = fetch, backendUrl = BACKEND_URL } = {}) {
-  try {
-    preflightValidate(action, params, limits);
-    const publicKey = await wallet.getPublicKey();
-    const tx = { action, params, publicKey };
-    const { hash } = await wallet.signAndSubmit(tx);
-    const status = await pollTransactionStatus(hash, { fetchImpl, backendUrl });
-    return { ok: true, hash, status };
-  } catch (error) {
-    return { ok: false, error };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Dashboard orchestration
-// ---------------------------------------------------------------------------
-
-async function fetchJson(url, fetchImpl = fetch) {
-  const response = await fetchImpl(url);
-  if (!response.ok) throw new Error(`Request failed (${response.status})`);
-  return response.json();
-}
-
-async function loadDashboard({ fetchImpl = fetch, backendUrl = BACKEND_URL, now = Date.now() } = {}) {
-  const container = document.getElementById('dashboard');
-  if (!container) return;
-
-  const sections = {
-    position: { status: 'loading' },
-    tier: { status: 'loading' },
-    claim: { status: 'loading' },
-    funding: { status: 'loading' }
-  };
-
-  const render = () => {
-    container.innerHTML = [
-      renderPositionCard(sections.position),
-      renderTierCard(sections.tier),
-      renderClaimAvailabilityPanel(sections.claim, now),
-      renderFundingProgress(sections.funding)
-    ].join('');
-  };
-  render();
-
-  const loaders = [
-    ['position', `${backendUrl}/api/investor/position`],
-    ['tier', `${backendUrl}/api/investor/tier`],
-    ['claim', `${backendUrl}/api/investor/claim-availability`],
-    ['funding', `${backendUrl}/api/funding/progress`]
-  ];
-
-  await Promise.all(loaders.map(async ([key, url]) => {
-    try {
-      sections[key] = { status: 'ready', data: await fetchJson(url, fetchImpl) };
-    } catch (error) {
-      sections[key] = { status: 'error', error: String(error.message ?? error) };
-    }
-    render();
-  }));
-}
-
-async function loadStatus() {
-  const statusEl = document.getElementById('status');
-
-  try {
-    const response = await fetch(`${BACKEND_URL}/api/health`);
-    if (!response.ok) {
-      throw new Error(`Backend health request failed (${response.status}).`);
-    }
-
-    const payload = await response.json();
-    statusEl.replaceChildren();
-    const contracts = Array.isArray(payload.contracts) ? payload.contracts.join(', ') : '';
-    for (const [label, value] of [
-      ['Backend status:', payload.status],
-      ['Service:', payload.service],
-      ['Contracts:', contracts]
-    ]) {
-      const strong = document.createElement('strong');
-      strong.textContent = label;
-      statusEl.append(strong, document.createTextNode(` ${String(value ?? '')}`));
-      if (label !== 'Contracts:') statusEl.append(document.createElement('br'));
-    }
-  } catch (error) {
-    statusEl.textContent = `Unable to connect to backend: ${String(error.message ?? error)}`;
+    const freezeBoundary = new ZoneErrorBoundary({
+      name: 'freeze-status',
+      container: freezeStatusEl,
+      onRetry: loadStatus
+    });
+    await freezeBoundary.run(async () => {
+      renderState(freezeStatusEl, 'loading');
+      const { data } = await dataLayer.read({
+        url: `${BACKEND_URL}/api/escrow-status`,
+        readClass: READ_CLASS.POSITIONS
+      });
+      freezeStatusEl.innerHTML = renderFreezeStatus(data);
+    });
   }
 
-  const freezeStatusEl = document.getElementById('freeze-status');
-  try {
-    const response = await fetch(`${BACKEND_URL}/api/escrow-status`);
-    if (!response.ok) {
-      throw new Error(`Backend freeze-status request failed (${response.status}).`);
-    }
-
-    freezeStatusEl.innerHTML = renderFreezeStatus(await response.json());
-  } catch (error) {
-    freezeStatusEl.textContent = `Freeze status unavailable. ${error.message}`;
-  }
+  return { dataLayer, loadStatus };
 }
 
 if (typeof document !== 'undefined') {
-  loadStatus();
-  loadDashboard();
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {
-    renderFreezeStatus,
-    renderPositionCard,
-    renderTierCard,
-    renderClaimAvailabilityPanel,
-    renderFundingProgress,
-    renderPayoutProjection,
-    renderTypedError,
-    projectPayout,
-    formatAmount,
-    formatCountdown,
-    createMockWallet,
-    createFreighterWallet,
-    preflightValidate,
-    executeFlow,
-    pollTransactionStatus,
-    loadDashboard,
-    SDK_ERROR_MESSAGES,
-    PROJECTION_DISCLAIMER
-  };
+  createApp().loadStatus();
 }
