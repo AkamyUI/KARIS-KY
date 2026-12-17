@@ -152,6 +152,68 @@ registry.
 
 A new contributor can follow steps 1–6 in order to run the full stack locally.
 
+### Frontend: dev mode, built mode, and smoke suite
+
+The frontend can be served either directly from source (dev mode) or from a
+reproducible production bundle (built mode). Both modes talk to the same
+backend API.
+
+**Dev mode** (bundler dev server with hot reload):
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+**Built mode** (reproducible static bundle, also used by the local-env quickstart):
+
+```bash
+cd frontend
+npm install
+npm run build      # emits the production bundle into frontend/dist/
+npm run preview    # serves the built bundle locally
+```
+
+The static-serving path used by `scripts/local-env.sh` continues to work: the
+built bundle in `frontend/dist/` can be served by any static file server.
+
+**Type checking, lint, and format verification** (mirrors CI):
+
+```bash
+cd frontend
+npm run typecheck
+npm run lint
+npm run format:check
+```
+
+**Smoke suite (Playwright)** — browser-level tests covering dashboard load,
+the claim flow with the mock wallet, and funding-progress updates. The suite
+runs in two modes:
+
+- **Chain mode** — exercises the real UI against the local stack provisioned by
+  `scripts/local-env.sh` (contract + backend + frontend):
+
+  ```bash
+  source scripts/local-env.sh
+  cd frontend
+  npm install
+  npm run test:smoke:chain
+  ```
+
+- **Fixture mode** — deterministic, no chain dependency; replays recorded event
+  fixtures from the replay pipeline:
+
+  ```bash
+  cd frontend
+  npm install
+  npm run test:smoke:fixtures
+  ```
+
+CI runs the smoke suite in both modes and reports the active mode in the job
+step summary. On failure, screenshots and Playwright traces are uploaded as
+workflow artifacts for triage.
+
 ---
 
 ## FAQ
@@ -258,6 +320,9 @@ npm run example
 ```
 
 See [`sdk-ts/`](sdk-ts/) for the typed client wrapper, contract types, and example usage.
+`sdk-ts/` is the canonical TypeScript SDK package; the former `sdk/` package has
+been retired (see the ADR in [`docs/adr/`](docs/adr/) for the decision and the
+migration note in [`sdk/README.md`](sdk/README.md)).
 
 ---
 

@@ -1,9 +1,9 @@
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const test = require('node:test');
-const vm = require('node:vm');
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
 
-const source = readFileSync(`${__dirname}/app.js`, 'utf8');
+const source = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
 const context = {};
 vm.runInNewContext(source, context);
 
@@ -69,4 +69,35 @@ test('loads freeze state from the backend and renders the dispute pause', async 
   assert.ok(requests.some((url) => url.endsWith('/api/escrow-status')));
   assert.match(elements['freeze-status'].innerHTML, /Dispute pause active/);
   assert.match(elements['freeze-status'].innerHTML, /investor payout claims/);
+});
+
+test('renders funding progress from escrow state', () => {
+  assert.equal(typeof context.renderFundingProgress, 'function');
+  const html = context.renderFundingProgress({
+    funded_amount: 250,
+    target_amount: 1000,
+  });
+
+  assert.match(html, /25%/);
+  assert.match(html, /250/);
+  assert.match(html, /1000/);
+});
+
+test('runs the claim flow with the mock wallet', async () => {
+  assert.equal(typeof context.runMockWalletClaim, 'function');
+  const calls = [];
+  context.fetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'claimed', tx_hash: '0xabc' }),
+    };
+  };
+
+  const result = await context.runMockWalletClaim('escrow-1', 'investor-1');
+
+  assert.equal(result.status, 'claimed');
+  assert.ok(calls.some(({ url }) => url.includes('/api/claims')));
+  assert.ok(calls.some(({ options }) => options.method === 'POST'));
 });

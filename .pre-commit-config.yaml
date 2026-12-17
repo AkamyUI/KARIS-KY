@@ -42,3 +42,35 @@ repos:
         language: system
         pass_filenames: false
         files: ^(repl-cli/|Cargo\.(toml|lock)$)
+
+  # Frontend toolchain parity gate: type check, lint, and format verification
+  # for `frontend/`, mirroring the checks CI enforces for `sdk-ts`.
+  # Run manually with:
+  #   pre-commit run --all-files
+  # or target individual hooks:
+  #   pre-commit run frontend-typecheck --all-files
+  #   pre-commit run frontend-lint --all-files
+  #   pre-commit run frontend-format --all-files
+  - repo: local
+    hooks:
+      - id: frontend-typecheck
+        name: frontend typecheck
+        description: Type check the frontend against sdk-ts types (tsc --noEmit)
+        entry: npm --prefix frontend run typecheck
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+      - id: frontend-lint
+        name: frontend lint
+        description: Lint the frontend sources with the sdk-ts conventions
+        entry: npm --prefix frontend run lint
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+      - id: frontend-format
+        name: frontend format
+        description: Verify formatting of the frontend sources
+        entry: npm --prefix frontend run format:check
+        language: system
+        pass_filenames: false
+        files: ^frontend/

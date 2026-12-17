@@ -28,31 +28,22 @@ jobs:
       - name: Cache SDK node_modules
         uses: actions/cache@v4
         with:
-          path: |
-            sdk/node_modules
-            sdk-ts/node_modules
-          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk/package-lock.json', 'sdk-ts/package-lock.json') }}
+          path: sdk-ts/node_modules
+          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk-ts/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-sdk-node-
 
-      - name: Install and validate SDKs
+      - name: Install and validate SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          for dir in sdk sdk-ts; do
-            if [ ! -d "$dir" ]; then
-              echo "Skipping missing SDK project: $dir"
-              continue
-            fi
-
-            echo "==> Validating $dir"
-            cd "$dir"
-            npm ci
-            npx tsc --noEmit
-            npm test -- --runInBand --passWithNoTests
-            cd ..
-          done
+          echo "==> Validating sdk-ts"
+          cd sdk-ts
+          npm ci
+          npx tsc --noEmit
+          npm test -- --runInBand --passWithNoTests
+          cd ..
 
   backup-tooling-test:
     runs-on: ubuntu-latest
@@ -402,6 +393,17 @@ jobs:
             --spec sdk-ts/spec.json \
             --client sdk-ts/src/client.ts \
             --types sdk-ts/src/types.ts
+
+      - name: Check generated SDK client drift
+        # Regenerates the typed client surface from spec.json and fails if the
+        # committed generated files differ, proving spec and client are in sync.
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src
+          if ! git diff --exit-code -- sdk-ts/src/generated; then
+            echo "::error::Generated SDK client is out of date. Run 'python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src' and commit the result."
+            exit 1
+          fi
 
       - name: Upload contract spec artifact
         if: always()
