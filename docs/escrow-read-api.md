@@ -342,6 +342,81 @@ for event in history.iter() {
 }
 ```
 
+### Paginated access (backend route)
+
+The contract getter above returns the full bounded `Vec<InvestorEvent>` in a single read. The
+backend exposes the same data through a cursor-paginated route so clients never need to fetch the
+whole log:
+
+```
+GET /api/investors/{address}/history?cursor=<opaque>&limit=<n>
+```
+
+The route performs a **single read** of `get_investor_history` and slices the result server-side;
+it does not re-read the contract per page. The response shape is:
+
+```json
+{
+  "items": [ { "kind": 0, "amount": "1000000", "timestamp": 1700000000 } ],
+  "next_cursor": "eyJvIjoiMTcwMDAwMDAwMCIsImkiOjN9",
+  "has_more": true
+}
+```
+
+- `items` — the page of `InvestorEvent` objects, in the same order as the contract getter.
+- `next_cursor` — opaque token to pass as `cursor` for the next page, or `null` when the last page
+  has been returned.
+- `has_more` — `true` when `next_cursor` is non-null.
+
+#### Cursor format
+
+The cursor is an **opaque token**; clients must treat it as an uninterpreted string and must not
+construct, parse, or compare cursors themselves. Its current encoding is frozen for compatibility
+(see "Compatibility tests" below):
+
+- Encoding: URL-safe base64 (no padding) of the UTF-8 JSON object
+  `{"o":<order_key>,"i":<index>}`.
+- `o` — the ordering key of the last item on the previous page, serialized as a decimal string.
+- `i` — the zero-based position of that item within the full ordered log (tie-breaker).
+- An absent or empty `cursor` means "start from the first item".
+
+#### Ordering and tie-breakers
+
+- **Direction:** ascending by `(timestamp, index)` — oldest first, matching
+  `get_investor_history`.
+- **Primary key:** `timestamp` (ledger timestamp of the event).
+- **Tie-breaker:** `index` (position in the log), which is unique and monotonically increasing.
+  Two events with the same timestamp are therefore always returned in log order, and the pair
+  `(timestamp, index)` is a total order over the log.
+
+#### Stability guarantees under concurrent writes
+
+- **Append-only log:** new contributions and claims are appended at the end of the log; existing
+  entries are never reordered or rewritten. Event ordering is out of scope for this contract and
+  will not change.
+- **No duplicates or skips for already-seen items:** because the cursor pins the last returned
+  `(timestamp, index)`, paging forward resumes strictly after that position. Events appended
+  concurrently appear on later pages and never shift earlier pages.
+- **Bounded drift:** a page may contain fewer than `limit` items if the log grows between reads,
+  but `has_more`/`next_cursor` always reflect the state observed by that single read.
+- **Cursor validity:** a cursor produced by an earlier read remains valid as long as the log is
+  append-only. Malformed or undecodable cursors are rejected with `400 Bad Request` rather than
+  silently restarting from the beginning.
+- **`limit`:** clamped to a server-side maximum; `0` yields an empty page with `has_more: false`.
+
+#### Aggregate endpoints
+
+Aggregate read endpoints that return collections (for example attestation log queries and any
+future per-investor aggregates) reuse the same pagination conventions: the same opaque cursor
+encoding, the same ascending `(timestamp, index)` ordering with the same tie-breaker, the same
+`items` / `next_cursor` / `has_more` response shape, and the same single-read slicing guarantee.
+
+#### Compatibility tests
+
+The cursor encoding and page shapes are frozen by compatibility tests in the backend test suite.
+Any deliberate change to the cursor encoding, ordering, tie-breakers, or response shape must update
+those tests in the same change; accidental format changes fail the suite.
+
 ---
 
 ## `get_contribution(investor: Address) → i128`

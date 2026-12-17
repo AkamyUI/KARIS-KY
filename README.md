@@ -62,6 +62,53 @@ truth; everything else is a client of it.
    environment sourced, use the Stellar CLI to call the deployed contract, e.g.
    `stellar contract invoke --id $CONTRACT_ID -- <entrypoint> ...`.
 
+### Run everything with Docker Compose
+
+Instead of installing the Rust toolchain, Node projects, Python deps, and the
+Stellar CLI by hand, you can bring up the whole stack in containers. The
+compose file wires three services:
+
+- **`chain`** — a local Soroban validator (Stellar quickstart image).
+- **`backend`** — the indexer + HTTP API, built from `backend/Dockerfile`
+  (multi-stage, pinned base images, non-root runtime user, healthcheck on the
+  readiness endpoint).
+- **`frontend`** — the static investor UI, built from `frontend/Dockerfile`
+  and served by a non-root static server with its own healthcheck.
+
+Environment variables mirror [`scripts/.env.example`](scripts/.env.example);
+copy it to `.env` before starting if you want to override defaults.
+
+**Bootstrap ordering** — the services come up in this order:
+
+1. **chain** — the local Soroban validator starts and its healthcheck passes.
+2. **deploy** — the contract is built and deployed to the local chain, and the
+   resulting contract ID is exported for the other services (run once via the
+   `deploy` compose service / `scripts/local-env.sh`).
+3. **backend** — starts once the chain is healthy and the contract is deployed,
+   then indexes events and serves the API.
+4. **frontend** — starts once the backend readiness endpoint is healthy.
+
+```bash
+cp scripts/.env.example .env          # optional: adjust ports / contract settings
+docker compose up --build             # chain → deploy → backend → frontend
+```
+
+**Smoke call against the deployed contract** — once the stack is healthy, run
+the scripted smoke check, which invokes a read-only entrypoint on the deployed
+contract through the backend/CLI and asserts a successful response:
+
+```bash
+docker compose run --rm deploy ./scripts/smoke.sh
+```
+
+A successful run prints the contract ID and the smoke-call result and exits
+non-zero on any failure, so it can be reused in CI.
+
+**CI image builds** — pull requests build both the backend and frontend images
+with build caching and `--locked` installs (failing on lockfile drift); release
+branches additionally tag the images. Images are not published to a public
+registry.
+
 ## Escrow contract — public entrypoints
 
 | Entrypoint | Description |
