@@ -13,13 +13,16 @@
     "build": "tsc",
     "prepublishOnly": "npm run build",
     "example": "ts-node examples/basic-usage.ts",
+    "full-lifecycle": "ts-node examples/full-lifecycle.ts",
+    "delegate-example": "ts-node examples/yield-claim-delegation.ts",
     "lint": "eslint src/ examples/",
-    "test": "jest"
+    "test": "jest --preset ts-jest"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^13.0.0"
   },
   "devDependencies": {
+    "@types/jest": "^29.0.0",
     "@types/node": "^20.0.0",
     "typescript": "^5.4.0",
     "ts-node": "^10.9.0",
