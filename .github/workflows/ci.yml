@@ -77,6 +77,27 @@ jobs:
       - name: Run tests
         run: cargo test
 
+      - name: Run staged simulation benchmark
+        run: |
+          PERF_CSV_OUTPUT=target/perf/simulation-benchmark.csv \
+            cargo test -p karis_ky_escrow --test simulation simulation_load_benchmark -- --ignored --exact --nocapture
+
+      - name: Render simulation benchmark summary
+        if: always()
+        run: |
+          python3 scripts/render_simulation_benchmark.py \
+            target/perf/simulation-benchmark.csv \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload simulation benchmark CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulation-benchmark
+          path: target/perf/simulation-benchmark.csv
+          if-no-files-found: warn
+          retention-days: 90
+
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
