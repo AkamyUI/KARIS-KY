@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -162,6 +163,45 @@ METRICS.declare_counter(
 METRICS.declare_gauge(
     "karis_ingestion_cursor_lag_ledgers",
     "Number of ledgers the ingestion cursor lags behind the chain tip.",
+)
+METRICS.declare_counter(
+    "karis_indexer_ingestion_events_total",
+    "Indexer events processed, by outcome (applied, dropped).",
+    ("outcome",),
+)
+METRICS.declare_counter(
+    "karis_indexer_dedupe_drops_total",
+    "Events skipped because their ledger, transaction hash and event index were applied.",
+)
+METRICS.declare_counter(
+    "karis_indexer_backfill_events_total",
+    "Events processed during ledger-gap backfill, by outcome.",
+    ("outcome",),
+)
+METRICS.declare_counter(
+    "karis_indexer_backfill_runs_total",
+    "Ledger-gap backfill runs, by outcome (started, completed, failed).",
+    ("outcome",),
+)
+METRICS.declare_gauge(
+    "karis_indexer_cursor_ledger",
+    "Last ledger atomically committed with event projections.",
+)
+METRICS.declare_gauge(
+    "karis_indexer_chainhead_ledger",
+    "Latest ledger reported by the indexer's RPC provider.",
+)
+METRICS.declare_gauge(
+    "karis_indexer_cursor_lag_ledgers",
+    "Number of ledgers between the RPC chainhead and durable cursor.",
+)
+METRICS.declare_gauge(
+    "karis_indexer_backfill_mode",
+    "Whether the indexer is backfilling a detected ledger gap (0=no, 1=yes).",
+)
+METRICS.declare_gauge(
+    "karis_indexer_backfill_progress_ledger",
+    "Highest ledger confirmed during the current gap backfill.",
 )
 METRICS.declare_counter(
     "karis_rpc_retries_total",
