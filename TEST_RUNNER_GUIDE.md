@@ -1,5 +1,53 @@
 # Test Runner Guide
 
+## CI test tiers
+
+The selection source of truth is `scripts/run-test-tier.sh`; CI and local
+commands use the same filters.
+
+### PR-fast
+
+The PR-fast tier runs the escrow library unit tests and the REPL CLI tests. It
+keeps status, lifecycle, and other ordinary unit tests in the fast selection,
+while skipping:
+
+- proptest functions (`prop_`);
+- the stress/property modules `tests::chaos::`,
+  `tests::properties::`, and `tests::properties_funding::`;
+- gas/sharding benchmark modules
+  `tests::settle_gas_benchmark::`,
+  `tests::sharding_aggregate_benchmark::`, and
+  `tests::storage_key_cost_benchmark::`;
+- benchmark-named tests (`bench_` and `benchmark_`).
+
+Integration test targets, including `escrow/tests/simulation.rs`, are not
+selected by the library-only fast command.
+
+```bash
+# Run the local PR-fast selection
+bash scripts/run-test-tier.sh fast
+```
+
+CI measures this tier against a 15-minute budget and stops the job at 25
+minutes. The job summary reports elapsed time and the delta from the most recent
+successful `main` fast-tier run. Exceeding 15 minutes fails the fast-tier job.
+
+### Slow
+
+The slow tier runs the complete workspace suite, including simulation,
+property, chaos, and sharding tests, then runs the explicitly ignored release
+benchmarks for settle gas scaling, batch claims, worst-case batch funding, and
+storage-key access.
+
+```bash
+# Run the complete slow selection locally
+bash scripts/run-test-tier.sh slow
+```
+
+CI runs the slow tier nightly, on release-branch pushes and pull requests, and
+when a PR has the `run-slow-tests` label. To opt in manually, use **Actions →
+CI → Run workflow**, select the PR branch, and set `run_slow_tests` to `true`.
+
 ## New Test Modules
 
 Four new test modules have been added to `escrow/src/tests/`:
@@ -122,20 +170,17 @@ cargo test --lib secure_rng
 ### Coverage-aware testing:
 
 ```bash
-# Run with coverage (requires cargo-llvm-cov)
-cargo install cargo-llvm-cov
-
-# Test with coverage report
-cargo llvm-cov \
-  --features testutils \
-  --fail-under-lines 95 \
-  -- --test-threads=1
-
-# Generate HTML report
-cargo llvm-cov \
-  --features testutils \
-  --html \
-  -- --test-threads=1
+# Run fast-tier coverage (requires cargo-llvm-cov)
+COVERAGE_IGNORE_REGEX="$(python3 -c 'import json; print(json.load(open("scripts/coverage_thresholds.json"))["llvm_ignore_filename_regex"])')"
+bash scripts/run-test-tier.sh fast --coverage \
+  --html --output-dir coverage-html \
+  --ignore-filename-regex "$COVERAGE_IGNORE_REGEX"
+cargo llvm-cov report --json --output-path cov.json \
+  --ignore-filename-regex "$COVERAGE_IGNORE_REGEX"
+python3 scripts/check_coverage.py \
+  --coverage cov.json \
+  --policy scripts/coverage_thresholds.json \
+  --output coverage-summary.md
 ```
 
 ### Performance testing (proptest scenarios):
@@ -152,15 +197,18 @@ PROPTEST_RNG_SEED=12345 cargo test --lib tokenomics prop_
 
 ## CI Integration
 
-The new tests are automatically run as part of the standard CI pipeline:
+CI uses the shared PR-fast selection for tests and coverage. Slow tests are
+kept out of pull-request runs unless the PR is labeled or the workflow is
+manually dispatched with `run_slow_tests: true`.
 
 ```bash
-# This is what CI runs (from .github/workflows/ci.yml)
+# These are the Rust test-tier commands used by CI.
 cargo fmt -p karis-ky_escrow -- --check
 cargo clippy -p karis-ky_escrow -- -D warnings
 cargo build
-cargo test                                          # ← Runs all tests including new ones
-cargo llvm-cov --features testutils --fail-under-lines 95
+bash scripts/run-test-tier.sh fast --coverage --html --output-dir coverage-html
+# The slow command runs nightly, on release branches, and when opted in.
+bash scripts/run-test-tier.sh slow
 ```
 
 ---
@@ -179,11 +227,11 @@ cargo clippy -p karis-ky_escrow -- -D warnings
 # 3. Build
 cargo build
 
-# 4. Run all tests
-cargo test
+# 4. Run PR-fast tests
+bash scripts/run-test-tier.sh fast
 
-# 5. Verify coverage
-cargo llvm-cov --features testutils --fail-under-lines 95 --summary-only
+# 5. Run slow tests when changing simulation/property/chaos/benchmark tests
+bash scripts/run-test-tier.sh slow
 ```
 
 ---

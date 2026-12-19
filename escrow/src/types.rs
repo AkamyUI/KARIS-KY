@@ -11,16 +11,25 @@ use super::*;
 ///
 /// `Clone` is intentionally omitted to avoid accidental full-state copies.
 pub struct InvoiceEscrow {
+    /// Invoice identifier used by this escrow.
     pub invoice_id: Symbol,
+    /// Current escrow administrator.
     pub admin: Address,
+    /// SME address that receives funds after settlement.
     pub sme_address: Address,
+    /// Initial amount supplied during escrow initialization.
     pub amount: i128,
+    /// Funding threshold required to close funding.
     pub funding_target: i128,
+    /// Total principal credited by investors.
     pub funded_amount: i128,
+    /// Base yield rate in basis points.
     pub yield_bps: i64,
+    /// Maturity timestamp in ledger seconds.
     pub maturity: u32,
     /// 0 = open, 1 = funded, 2 = settled, 3 = withdrawn (SME pulled liquidity), 4 = cancelled (admin-gated; investors may refund), 5 = archived (admin-gated; read-only terminal)
     pub status: u32,
+    /// Optional guardian address for protected administrative actions.
     pub guardian: Option<Address>,
 }
 
@@ -38,19 +47,33 @@ pub struct InvoiceEscrow {
 #[contracttype]
 #[derive(Debug, PartialEq)]
 pub struct EscrowSnapshot {
+    /// Full escrow state at the time of export.
     pub escrow: InvoiceEscrow,
+    /// Schema version used to encode the snapshot.
     pub schema_version: u32,
+    /// Whether a compliance/legal hold is active.
     pub legal_hold: bool,
+    /// Captured funding-close data, if present.
     pub funding_close_snapshot: EscrowCloseSnapshot,
+    /// Number of distinct investors who funded the escrow.
     pub unique_funder_count: u32,
+    /// Whether investor allowlist enforcement is enabled.
     pub is_allowlist_active: bool,
+    /// SME-reported collateral commitment, if present.
     pub sme_collateral_commitment: CollateralCommitmentSnapshot,
+    /// Primary attestation hash, if one has been bound.
     pub primary_attestation_hash: Option<BytesN<32>>,
+    /// Number of entries in the attestation append log.
     pub attestation_log_length: u32,
+    /// Optional sanctions provider contract.
     pub sanctions_provider: Option<Address>,
+    /// Funding token contract address.
     pub funding_token: Address,
+    /// Treasury contract address.
     pub treasury: Address,
+    /// Optional registry contract address.
     pub registry: Option<Address>,
+    /// Schema-version history as `(version, ledger_timestamp)` pairs.
     pub version_history: Vec<(u32, u64)>,
 }
 
@@ -59,12 +82,19 @@ pub struct EscrowSnapshot {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuildMetadata {
+    /// Storage schema version embedded in this build.
     pub schema_version: u32,
+    /// Contract interface version embedded in this build.
     pub interface_version: u32,
+    /// Short source revision identifier.
     pub git_commit: String,
+    /// Full source revision identifier.
     pub git_full_commit: String,
+    /// Build timestamp in the configured build format.
     pub build_timestamp: String,
+    /// Cargo package version.
     pub pkg_version: String,
+    /// Rust compiler version used for the build.
     pub rust_version: String,
 }
 
@@ -77,6 +107,7 @@ pub struct EscrowHealthMetrics {
     pub funding_progress_percent: u32,
     /// Days until `maturity` (negative once maturity has passed). `0` when no maturity is set.
     pub days_to_maturity: i64,
+    /// Number of distinct investors who have contributed.
     pub unique_investor_count: u32,
     /// `funded_amount / unique_investor_count`, or `0` when there are no investors yet.
     pub average_contribution_size: i128,
@@ -108,12 +139,17 @@ pub struct InvestorCapStatus {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegistryListing {
+    /// Contract address of the escrow.
     pub escrow_address: Address,
+    /// Invoice identifier associated with the escrow.
     pub invoice_id: Symbol,
+    /// SME address associated with the escrow.
     pub sme_address: Address,
     /// `0` for escrows that predate [`DataKey::CreatedAt`].
     pub created_at: u64,
+    /// Lifecycle status code of the escrow.
     pub status: u32,
+    /// Funding target required to close funding.
     pub funding_target: i128,
 }
 
@@ -134,6 +170,7 @@ pub struct AuditLogFilter {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AttestationLogEntry {
+    /// Keccak digest stored in this log entry.
     pub digest: BytesN<32>,
     /// Position of this entry in the append log (`0`-based).
     pub index: u32,
@@ -150,6 +187,7 @@ pub struct AttestationLogEntry {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuditLogPage {
+    /// Entries in the requested page.
     pub entries: Vec<AttestationLogEntry>,
     /// Total number of entries matching the filter, independent of pagination `limit`/`offset`.
     pub total_count: u32,
@@ -161,15 +199,25 @@ pub struct AuditLogPage {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StateInconsistencyReport {
+    /// Funding exceeds the target while the status still appears open.
     pub funded_exceeds_target_stale: bool,
+    /// Positive funding is recorded while status is open.
     pub funded_positive_status_open: bool,
+    /// Zero funding is recorded while status has advanced.
     pub funded_zero_status_advanced: bool,
+    /// Funder records exist while status is open.
     pub funders_exist_status_open: bool,
+    /// No funder records exist while status has advanced.
     pub no_funders_advanced_status: bool,
+    /// A funding-close snapshot exists before the funded state.
     pub snapshot_exists_not_funded: bool,
+    /// The funded state has no funding-close snapshot.
     pub snapshot_missing_post_funded: bool,
+    /// Settlement occurred before the configured maturity lock.
     pub settled_before_maturity_lock: bool,
+    /// Stored funding amounts violate amount invariants.
     pub invalid_funding_amounts: bool,
+    /// Stored lifecycle status is outside the recognized values.
     pub invalid_status_value: bool,
 }
 
@@ -178,11 +226,17 @@ pub struct StateInconsistencyReport {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComplianceReport {
+    /// Whether a legal/compliance hold is active.
     pub legal_hold_active: bool,
+    /// Whether investor allowlist enforcement is active.
     pub is_allowlist_active: bool,
+    /// Optional KYC provider contract.
     pub kyc_provider: Option<Address>,
+    /// Optional sanctions provider contract.
     pub sanctions_provider: Option<Address>,
+    /// Number of distinct investors who have contributed.
     pub unique_investor_count: u32,
+    /// Ledger timestamp when this report was generated.
     pub generated_at_ledger_timestamp: u64,
 }
 
@@ -202,8 +256,11 @@ pub struct ComplianceReport {
 /// - `Debug`: improves failure diagnostics in tests.
 /// - `PartialEq`: allows deterministic assertion of stored/read values.
 pub struct SmeCollateralCommitment {
+    /// Off-chain asset symbol reported by the SME.
     pub asset: Symbol,
+    /// Positive amount reported by the SME, in the asset's base units.
     pub amount: i128,
+    /// Ledger timestamp when the record was first written.
     pub recorded_at: u32,
 }
 
@@ -238,7 +295,9 @@ pub struct SnapshotDelta {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct YieldTier {
+    /// Minimum commitment lock duration in seconds.
     pub min_lock_secs: u32,
+    /// Yield rate for commitments meeting this duration, in basis points.
     pub yield_bps: i64,
 }
 
@@ -253,8 +312,11 @@ pub struct FundingCloseSnapshot {
     /// Sum of principal credited when the invoice became funded (`funded_amount` at close),
     /// including over-funding past target.
     pub total_principal: i128,
+    /// Funding target configured when the snapshot was recorded.
     pub funding_target: i128,
+    /// Ledger timestamp at the funding-close transition.
     pub closed_at_ledger_timestamp: u32,
+    /// Ledger sequence at the funding-close transition.
     pub closed_at_ledger_sequence: u32,
 }
 
@@ -264,7 +326,9 @@ pub struct FundingCloseSnapshot {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub enum EscrowCloseSnapshot {
+    /// No funding-close snapshot has been recorded.
     None,
+    /// A funding-close snapshot is present.
     Some(FundingCloseSnapshot),
 }
 
@@ -274,7 +338,9 @@ pub enum EscrowCloseSnapshot {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CollateralCommitmentSnapshot {
+    /// No SME collateral commitment has been recorded.
     None,
+    /// SME collateral commitment metadata is present.
     Some(SmeCollateralCommitment),
 }
 
@@ -375,7 +441,9 @@ pub struct YieldDistributionSnapshot {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettlementNftMetadata {
+    /// Token identifier returned by the NFT contract.
     pub token_id: u32,
+    /// Ledger timestamp when the NFT was minted.
     pub minted_at_ledger_timestamp: u64,
 }
 
@@ -384,7 +452,9 @@ pub struct SettlementNftMetadata {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub enum SettlementNftSnapshot {
+    /// No settlement NFT metadata has been recorded.
     None,
+    /// Settlement NFT metadata is present.
     Some(SettlementNftMetadata),
 }
 
@@ -402,17 +472,23 @@ pub enum SettlementNftSnapshot {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisputePauseState {
+    /// Identifier or reference to the support/dispute ticket.
     pub ticket_id: String,
+    /// Ledger timestamp when the pause was activated.
     pub paused_at_ledger_timestamp: u32,
+    /// Ledger timestamp at which the pause automatically expires.
     pub expires_at_ledger_timestamp: u32,
 }
 
 // --- Events ---
 
+/// Cause recorded when a dispute pause is removed.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub enum DisputeResumedBy {
+    /// An authorized caller manually resumed the escrow.
     Manual,
+    /// The pause expired according to ledger time.
     AutoExpiry,
 }
 

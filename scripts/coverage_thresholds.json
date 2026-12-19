@@ -1,0 +1,190 @@
+{
+  "global_threshold_pct": 95.0,
+  "crate_thresholds": [
+    {
+      "name": "karis_ky_escrow",
+      "prefix": "escrow/src/",
+      "threshold_pct": 95.0
+    },
+    {
+      "name": "repl-cli",
+      "prefix": "repl-cli/src/",
+      "threshold_pct": 95.0,
+      "exclude_paths": [
+        "repl-cli/src/main.rs"
+      ]
+    }
+  ],
+  "llvm_ignore_filename_regex": "(^|/)(escrow/src/(tests\\.rs|test_allowlist_tests\\.rs|tests/.*))$",
+  "rust_prefix_exemptions": [
+    {
+      "prefix": "escrow/src/tests/",
+      "reason": "Nested test-only modules are excluded from production coverage.",
+      "expires": "2027-06-30"
+    }
+  ],
+  "modules": [
+    {
+      "path": "escrow/src/admin.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/attestations.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/constants.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/contract.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/errors.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/events.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/external_calls.rs",
+      "threshold_pct": 95.0
+    },
+    {
+      "path": "escrow/src/funding.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/legal_hold.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/lib.rs",
+      "threshold_pct": 95.0
+    },
+    {
+      "path": "escrow/src/settlement.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/sharding.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/storage.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Not declared in the active escrow module graph; review before adding it to the crate.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/test_allowlist_tests.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Test-only module, excluded from production line coverage.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/tests.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Test-only module, excluded from production line coverage.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/types.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Data types and declarations; assess executable coverage when logic is added.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "escrow/src/validation.rs",
+      "threshold_pct": 95.0
+    },
+    {
+      "path": "repl-cli/src/main.rs",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Process entrypoint branches need CLI-level coverage; parser behavior is covered in unit tests.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "repl-cli/src/repl.rs",
+      "threshold_pct": 95.0
+    }
+  ],
+  "non_rust_scopes": [
+    {
+      "path": "repl-cli/src/**/*.js",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "JavaScript sources are not instrumented by cargo-llvm-cov.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "scripts/**/*.py",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Python tooling is validated by focused tests, not cargo-llvm-cov line coverage.",
+        "expires": "2027-06-30"
+      }
+    },
+    {
+      "path": "scripts/**/*.sh",
+      "threshold_pct": null,
+      "exemption": {
+        "reason": "Shell tooling is not instrumented by cargo-llvm-cov.",
+        "expires": "2027-06-30"
+      }
+    }
+  ]
+}
