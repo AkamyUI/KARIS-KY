@@ -3826,9 +3826,9 @@ fn test_batch_fund_is_atomic_when_last_entry_is_not_allowlisted() {
     client.set_investor_allowlisted(&allowed_two, &true);
 
     let mut entries = SorobanVec::new(&env);
-    entries.push_back((allowed_one.clone(), 1_000i128));
-    entries.push_back((allowed_two.clone(), 2_000i128));
-    entries.push_back((not_allowlisted.clone(), 3_000i128));
+    entries.push_back((allowed_one.clone(), 60_000_000_000i128));
+    entries.push_back((allowed_two.clone(), 40_000_000_000i128));
+    entries.push_back((not_allowlisted.clone(), 1_000i128));
 
     assert_contract_error(
         client.try_batch_fund(&entries),
@@ -3840,6 +3840,14 @@ fn test_batch_fund_is_atomic_when_last_entry_is_not_allowlisted() {
     assert_eq!(client.get_contribution(&allowed_two), 0);
     assert_eq!(client.get_contribution(&not_allowlisted), 0);
     assert_eq!(client.get_unique_funder_count(), 0);
+    assert!(
+        client.get_funding_close_snapshot().is_none(),
+        "failed batch must not persist the funding-close snapshot"
+    );
+    assert!(
+        client.get_funding_close_merkle_root().is_none(),
+        "failed batch must not persist the funding-close Merkle root"
+    );
 }
 
 #[test]
