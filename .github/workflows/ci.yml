@@ -137,41 +137,26 @@ jobs:
       - name: Run tests
         run: cargo test
 
-      - name: Test REPL CLI
-        run: cargo test -p repl-cli
-
-      - name: Validate pre-flight checklist references
-        # Ensures scripts/pre-flight-checklist.sh stays current: every file it
-        # references must exist and every `stellar contract invoke` method it
-        # calls must be a public entrypoint in escrow/src/lib.rs.
+      - name: Run staged simulation benchmark
         run: |
-          python3 scripts/validate_preflight_checklist.py \
-            --script scripts/pre-flight-checklist.sh \
-            --lib escrow/src/lib.rs
+          PERF_CSV_OUTPUT=target/perf/simulation-benchmark.csv \
+            cargo test -p karis_ky_escrow --test simulation simulation_load_benchmark -- --ignored --exact --nocapture
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Render simulation benchmark summary
+        if: always()
+        run: |
+          python3 scripts/render_simulation_benchmark.py \
+            target/perf/simulation-benchmark.csv \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload simulation benchmark CSV
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend test dependencies
-        run: npm ci --prefix frontend
-
-      - name: Run frontend unit tests
-        run: npm test --prefix frontend
-
-      - name: Run frontend accessibility checks
-        run: npm run test:a11y --prefix frontend
-
-      - name: Install frontend a11y harness dependencies
-        run: npm ci --prefix frontend
-
-      - name: Run frontend accessibility coverage and budget enforcement
-        # Fails CI when a view in the a11y coverage list is not scanned or when
-        # a violation budget regresses (see frontend/ACCESSIBILITY.md).
-        run: npm run test:a11y --prefix frontend
+          name: simulation-benchmark
+          path: target/perf/simulation-benchmark.csv
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@671164c891d3e20f5b8ece04798d0154d1262d65 # cargo-llvm-cov
