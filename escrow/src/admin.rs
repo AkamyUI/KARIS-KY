@@ -636,10 +636,27 @@ impl LiquifactEscrow {
     ///
     /// # Authorization
     /// None — pure read; no auth required.
-    pub(crate) fn check_escrow_health_impl(env: Env) -> (u32, i64, i64) {
+    /// Internal canonical health computation — single source of truth for all health getters.
+    ///
+    /// This function computes all health-related metrics in a single pass to avoid
+    /// divergent warning types across consumers (risk dashboards vs operator labels).
+    /// All public health getters (`check_escrow_health`, `get_escrow_health_metrics`)
+    /// are projections over the result of this function.
+    ///
+    /// # Returns
+    /// A tuple of `(warning_type, funded_ratio_bps, time_to_maturity_secs, funding_progress_percent, days_to_maturity, unique_investor_count, average_contribution_size, estimated_yield_payout)`
+    ///
+    /// # Warning Type Codes
+    /// - `4001`: Low funding ratio (`funded_ratio_bps < 5000`) when open or any status.
+    /// - `4002`: Close to maturity (`0 <= time_to_maturity_secs < 86400`) with healthy funding.
+    /// - `4003`: Over maturity (`time_to_maturity_secs < 0`) and open and underfunded.
+    /// - `0`: No warning.
+    fn compute_escrow_health_impl(env: Env) -> (u32, i64, i64, u32, i64, u32, i128, i128) {
         let escrow = Self::get_escrow_impl(env.clone());
         let now = env.ledger().timestamp();
+        let unique_investor_count = Self::get_unique_funder_count_impl(env.clone());
 
+        // === Basis Point Computation ===
         let funded_ratio_bps: i64 = if escrow.funding_target > 0 {
             let numerator = (escrow.funded_amount as i128).saturating_mul(10_000);
             let ratio = numerator / (escrow.funding_target as i128);
@@ -654,6 +671,7 @@ impl LiquifactEscrow {
             10_000_i64
         };
 
+        // === Time to Maturity Computation ===
         let time_to_maturity_secs: i64 = if escrow.maturity > 0 {
             let maturity_i64 = escrow.maturity as i64;
             let now_i64 = now as i64;
@@ -662,23 +680,65 @@ impl LiquifactEscrow {
             i64::MAX
         };
 
+        // === Warning Type Computation (Priority Order) ===
         let warning_type = if time_to_maturity_secs < 0
             && escrow.status == 0
             && escrow.funded_amount < escrow.funding_target
         {
-            4003
+            4003  // Over maturity: past deadline, open, and underfunded
         } else if time_to_maturity_secs >= 0 && time_to_maturity_secs < 86400 {
+            // Within 1 day of maturity
             if funded_ratio_bps < 5000 {
-                4001
+                4001  // Low funding + close deadline
             } else {
-                4002
+                4002  // Healthy funding but close deadline
             }
         } else if funded_ratio_bps < 5000 && escrow.status == 0 {
-            4001
+            4001  // Low funding, open, no immediate time pressure
+        } else {
+            0     // No warning
+        };
+
+        // === Funding Progress Percent ===
+        let funding_progress_percent = if escrow.funding_target > 0 {
+            let pct = (escrow.funded_amount * 100) / escrow.funding_target;
+            pct.min(100) as u32
         } else {
             0
         };
 
+        // === Days to Maturity ===
+        let days_to_maturity = if escrow.maturity == 0 {
+            0i64
+        } else {
+            time_to_maturity_secs / 86_400i64
+        };
+
+        // === Average Contribution Size ===
+        let average_contribution_size = if unique_investor_count > 0 {
+            escrow.funded_amount / (unique_investor_count as i128)
+        } else {
+            0i128
+        };
+
+        // === Estimated Yield Payout ===
+        let estimated_yield_payout = (escrow.funded_amount * escrow.yield_bps as i128) / 10_000i128;
+
+        (
+            warning_type,
+            funded_ratio_bps,
+            time_to_maturity_secs,
+            funding_progress_percent,
+            days_to_maturity,
+            unique_investor_count,
+            average_contribution_size,
+            estimated_yield_payout,
+        )
+    }
+
+    pub(crate) fn check_escrow_health_impl(env: Env) -> (u32, i64, i64) {
+        let (warning_type, funded_ratio_bps, time_to_maturity_secs, _, _, _, _, _) =
+            Self::compute_escrow_health_impl(env);
         (warning_type, funded_ratio_bps, time_to_maturity_secs)
     }
 
@@ -686,6 +746,10 @@ impl LiquifactEscrow {
     ///
     /// Read‑only — **no authorization required**. Intended for dashboards
     /// and monitoring tools that surface at‑a‑glance escrow health.
+    ///
+    /// This is a projection over [`Self::compute_escrow_health_impl`], ensuring
+    /// health metrics are derived from the same canonical computation as
+    /// [`Self::check_escrow_health_impl`].
     ///
     /// # Design notes
     ///
@@ -697,35 +761,8 @@ impl LiquifactEscrow {
     /// - `estimated_yield_payout` is the flat coupon on the whole `funded_amount` —
     ///   pro‑rata per‑investor breakdown requires the funding‑close snapshot.
     pub(crate) fn get_escrow_health_metrics_impl(env: Env) -> EscrowHealthMetrics {
-        let escrow = Self::get_escrow_impl(env.clone());
-        let unique_investor_count = Self::get_unique_funder_count_impl(env.clone());
-
-        // Funding progress %
-        let funding_progress_percent = if escrow.funding_target > 0 {
-            let pct = (escrow.funded_amount * 100) / escrow.funding_target;
-            pct.min(100) as u32
-        } else {
-            0
-        };
-
-        // Days to maturity
-        let days_to_maturity = if escrow.maturity == 0 {
-            0i64
-        } else {
-            let now = env.ledger().timestamp();
-            let delta_secs = escrow.maturity as i64 - now as i64;
-            delta_secs / 86_400i64
-        };
-
-        // Average contribution
-        let average_contribution_size = if unique_investor_count > 0 {
-            escrow.funded_amount / (unique_investor_count as i128)
-        } else {
-            0i128
-        };
-
-        // Estimated yield payout
-        let estimated_yield_payout = (escrow.funded_amount * escrow.yield_bps as i128) / 10_000i128;
+        let (_, _, _, funding_progress_percent, days_to_maturity, unique_investor_count, average_contribution_size, estimated_yield_payout) =
+            Self::compute_escrow_health_impl(env);
 
         EscrowHealthMetrics {
             funding_progress_percent,
@@ -894,44 +931,108 @@ impl LiquifactEscrow {
         let ledger_timestamp = env.ledger().timestamp();
 
         // Check each invariant.
-        let report = StateInconsistencyReport {
-            funded_exceeds_target_stale: escrow.funded_amount > escrow.funding_target
-                && escrow.status < 1,
+        let funded_exceeds_target_stale = escrow.funded_amount > escrow.funding_target
+            && escrow.status < 1;
 
-            funded_positive_status_open: escrow.funded_amount > 0 && escrow.status == 0,
+        let funded_positive_status_open = escrow.funded_amount > 0 && escrow.status == 0;
 
-            funded_zero_status_advanced: escrow.funded_amount == 0 && escrow.status >= 1,
+        let funded_zero_status_advanced = escrow.funded_amount == 0 && escrow.status >= 1;
 
-            funders_exist_status_open: unique_funder_count > 0 && escrow.status == 0,
+        let funders_exist_status_open = unique_funder_count > 0 && escrow.status == 0;
 
-            no_funders_advanced_status: unique_funder_count == 0 && escrow.status >= 1,
+        let no_funders_advanced_status = unique_funder_count == 0 && escrow.status >= 1;
 
-            snapshot_exists_not_funded: snapshot_opt.is_some() && escrow.status < 1,
+        let snapshot_exists_not_funded = snapshot_opt.is_some() && escrow.status < 1;
 
-            snapshot_missing_post_funded: snapshot_opt.is_none() && escrow.status >= 2,
+        let snapshot_missing_post_funded = snapshot_opt.is_none() && escrow.status >= 2;
 
-            settled_before_maturity_lock: escrow.status == 2
-                && escrow.maturity > 0
-                && ledger_timestamp < escrow.maturity,
+        let settled_before_maturity_lock = escrow.status == 2
+            && escrow.maturity > 0
+            && ledger_timestamp < escrow.maturity;
 
-            invalid_funding_amounts: escrow.funding_target <= 0 || escrow.amount <= 0,
+        let invalid_funding_amounts = escrow.funding_target <= 0 || escrow.amount <= 0;
 
-            invalid_status_value: escrow.status > 4,
-        };
+        let invalid_status_value = escrow.status > 4;
+
+        // Build stable identifier list for failed checks.
+        let mut failed_identifiers: Vec<Symbol> = env.vec();
+
+        if funded_exceeds_target_stale {
+            failed_identifiers.push_back(symbol_short!("fd_exc"));
+        }
+        if funded_positive_status_open {
+            failed_identifiers.push_back(symbol_short!("fd_pos"));
+        }
+        if funded_zero_status_advanced {
+            failed_identifiers.push_back(symbol_short!("fd_zero"));
+        }
+        if funders_exist_status_open {
+            failed_identifiers.push_back(symbol_short!("fn_ex"));
+        }
+        if no_funders_advanced_status {
+            failed_identifiers.push_back(symbol_short!("fn_no"));
+        }
+        if snapshot_exists_not_funded {
+            failed_identifiers.push_back(symbol_short!("sn_pre"));
+        }
+        if snapshot_missing_post_funded {
+            failed_identifiers.push_back(symbol_short!("sn_mis"));
+        }
+        if settled_before_maturity_lock {
+            failed_identifiers.push_back(symbol_short!("st_pre"));
+        }
+        if invalid_funding_amounts {
+            failed_identifiers.push_back(symbol_short!("inv_am"));
+        }
+        if invalid_status_value {
+            failed_identifiers.push_back(symbol_short!("inv_st"));
+        }
+
+        let failed_check_count = failed_identifiers.len() as u32;
+
+        // **Deprecated**: Event emission moved to `run_state_audit_impl`.
+        // `detect_state_inconsistencies` is now read-only (side-effect free).
+
+        StateInconsistencyReport {
+            funded_exceeds_target_stale,
+            funded_positive_status_open,
+            funded_zero_status_advanced,
+            funders_exist_status_open,
+            no_funders_advanced_status,
+            snapshot_exists_not_funded,
+            snapshot_missing_post_funded,
+            settled_before_maturity_lock,
+            invalid_funding_amounts,
+            invalid_status_value,
+            failed_check_count,
+            failed_check_identifiers: failed_identifiers,
+        }
+    }
+
+    /// Admin-only audit entrypoint: runs state inconsistency detection and emits event.
+    ///
+    /// Unlike [`detect_state_inconsistencies_impl`], this entrypoint:
+    /// - **Requires admin authorization**
+    /// - **Emits** a [`StateInconsistenciesDetected`] event with stable identifiers
+    /// - Is intended for operator-initiated audits (not read-only)
+    ///
+    /// **Storage:** no mutation except for the emitted event; read-only audit.
+    ///
+    /// # Returns
+    /// Same [`StateInconsistencyReport`] as the read-only getter, including stable identifiers
+    /// and failed check count.
+    ///
+    /// # Authorization
+    /// Requires admin signing.
+    pub(crate) fn run_state_audit_impl(env: Env) -> StateInconsistencyReport {
+        // Require admin auth before audit runs.
+        let escrow = Self::load_escrow_require_admin(&env);
+
+        // Perform the same read-only checks.
+        let report = Self::detect_state_inconsistencies_impl(env.clone());
 
         // Emit event if any inconsistency is detected.
-        let has_inconsistency = report.funded_exceeds_target_stale
-            || report.funded_positive_status_open
-            || report.funded_zero_status_advanced
-            || report.funders_exist_status_open
-            || report.no_funders_advanced_status
-            || report.snapshot_exists_not_funded
-            || report.snapshot_missing_post_funded
-            || report.settled_before_maturity_lock
-            || report.invalid_funding_amounts
-            || report.invalid_status_value;
-
-        if has_inconsistency {
+        if report.failed_check_count > 0 {
             StateInconsistenciesDetected {
                 name: symbol_short!("state_inc"),
                 invoice_id: escrow.invoice_id.clone(),

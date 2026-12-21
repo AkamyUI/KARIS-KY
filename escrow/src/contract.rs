@@ -692,6 +692,42 @@ impl LiquifactEscrow {
         Self::detect_state_inconsistencies_impl(env)
     }
 
+    /// Admin-triggered audit entrypoint: runs state inconsistency detection and emits event.
+    ///
+    /// Unlike [`LiquifactEscrow::detect_state_inconsistencies`], this entrypoint:
+    /// - **Requires admin authorization**
+    /// - **Emits** a [`StateInconsistenciesDetected`] event with stable check identifiers
+    /// - Is intended for operator-initiated audits and compliance investigations
+    ///
+    /// **Storage:** no mutation except for the emitted event; this is a read-only audit.
+    ///
+    /// # Returns
+    /// Same [`StateInconsistencyReport`] as the read-only getter, including:
+    /// - All 10 boolean flags (one per invariant)
+    /// - `failed_check_count`: number of violations detected
+    /// - `failed_check_identifiers`: stable machine-readable symbols suitable for operator runbooks
+    ///
+    /// # Authorization
+    /// Requires admin signing.
+    ///
+    /// # Identifiers
+    /// Each failed check has a stable 6–7 character symbol identifier:
+    /// - `fd_exc`: funded exceeds target while status is open
+    /// - `fd_pos`: positive funding recorded while status is open
+    /// - `fd_zero`: zero funding recorded while status advanced
+    /// - `fn_ex`: funders exist while status is open
+    /// - `fn_no`: no funders while status advanced
+    /// - `sn_pre`: snapshot exists before funded state
+    /// - `sn_mis`: snapshot missing after funded state
+    /// - `st_pre`: settlement before maturity lock
+    /// - `inv_am`: invalid funding/amount values
+    /// - `inv_st`: invalid status value
+    ///
+    /// See `docs/escrow-read-api.md` for detailed remediation for each identifier.
+    pub fn run_state_audit(env: Env) -> StateInconsistencyReport {
+        Self::run_state_audit_impl(env)
+    }
+
     pub fn revoke_attestation_digest(env: Env, index: u32) {
         Self::revoke_attestation_digest_impl(env, index)
     }

@@ -196,6 +196,10 @@ pub struct AuditLogPage {
 /// Flags for each logical invariant checked by [`LiquifactEscrow::detect_state_inconsistencies`].
 /// A `true` value indicates the corresponding inconsistency was detected; an all-`false` report
 /// signals valid state. See the entrypoint's rustdoc for what each flag means.
+///
+/// **Stability:** Starting from schema version 7, the `failed_check_identifiers` field
+/// provides stable machine-readable identifiers for each check, suitable for operator triage
+/// and runbook mapping. These identifiers do not change across versions.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StateInconsistencyReport {
@@ -219,6 +223,11 @@ pub struct StateInconsistencyReport {
     pub invalid_funding_amounts: bool,
     /// Stored lifecycle status is outside the recognized values.
     pub invalid_status_value: bool,
+    /// Count of failed checks detected in this report.
+    pub failed_check_count: u32,
+    /// Machine-readable stable identifiers for each failed check (e.g., `"funded-exceeds-target"`).
+    /// Empty when no inconsistencies are detected.
+    pub failed_check_identifiers: Vec<Symbol>,
 }
 
 /// Snapshot of compliance-relevant configuration and state for this escrow, embedded in
