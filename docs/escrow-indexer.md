@@ -48,12 +48,62 @@ See also: `docs/EVENT_SCHEMA.md`.
 
 - Filter by `contractId` = escrow contract id.
 - Filter by topics where `topic[0]` is the event symbol above.
-- Persist `(ledger, txHash, eventIndex)` as your idempotency cursor.
+- Use `(ledger, txHash, eventIndex)` as the event idempotency key. Keep the
+  last fully scanned ledger as a separate durable cursor.
 
 ### Horizon/websocket note
 
 If your stack uses Horizon streams/websocket wrappers, map them to Soroban contract event sources
 for the same `contractId` and enforce the same idempotency key `(ledger, txHash, eventIndex)`.
+
+### Durable resume and gap backfill
+
+The backend indexing core is `backend/indexer.py` (`DurableIndexer`). The worker
+must use a persistent SQLite database path and a single writer per indexer
+database. Do not place the database on ephemeral storage or reset it on restart.
+The configured `start_ledger` is used only when creating a new database; a
+restarted worker resumes from the ledger stored in that database.
+This repository does not yet include a concrete Soroban event worker; the
+deployment RPC adapter must call `sync_once` and provide the projection callback.
+
+The RPC adapter supplies:
+
+1. The latest chainhead ledger.
+2. Inclusive ledger ranges available from the live event provider.
+3. Inclusive ledger ranges available from the historical/backfill provider
+   (`backfill=True`).
+4. Events for a requested inclusive range, including an empty list when a
+   covered ledger contains no matching contract event.
+
+The worker checks range coverage from `cursor + 1` through the chainhead.
+Out-of-order and overlapping ranges are normalized; missing ranges trigger
+backfill mode and structured start/progress/completion logs. If backfill still
+leaves a gap, the worker raises `LedgerGapError`, keeps backfill mode visible,
+and does not advance the cursor. Restore RPC history availability and retry;
+never skip the missing ledgers by manually editing the cursor.
+
+For each batch, event idempotency records, projection writes performed through
+the supplied SQLite transaction, and the cursor advance commit together. A
+crash before commit rolls back the batch; a crash after commit safely replays
+because the idempotency key is unique. Projection callbacks must not perform
+external side effects directly; use a transactional outbox for those.
+
+### Cursor and backfill metrics
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `karis_indexer_cursor_ledger` | gauge | — | Last ledger atomically committed with event projections. |
+| `karis_indexer_chainhead_ledger` | gauge | — | Latest ledger returned by the RPC adapter. |
+| `karis_indexer_cursor_lag_ledgers` | gauge | — | `chainhead_ledger - cursor_ledger`; primary paging signal. |
+| `karis_indexer_backfill_mode` | gauge | — | `1` while gaps are being recovered or remain unresolved; otherwise `0`. |
+| `karis_indexer_backfill_progress_ledger` | gauge | — | Highest ledger confirmed in the current backfill attempt. |
+| `karis_indexer_backfill_runs_total` | counter | `outcome` | Backfill runs started, completed, or failed. |
+| `karis_indexer_backfill_events_total` | counter | `outcome` | Events applied or deduplicated during backfill. |
+| `karis_indexer_ingestion_events_total` | counter | `outcome` | Events applied or dropped as duplicates. |
+| `karis_indexer_dedupe_drops_total` | counter | — | Re-delivered events skipped by the idempotency key. |
+
+These are exported by `GET /metrics`. Keep labels bounded; never add a ledger,
+transaction hash, or account identifier as a metric label.
 
 ---
 
@@ -207,15 +257,15 @@ scrape_configs:
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `escrow_indexer_events_applied_total` | counter | `event_type` | Events successfully applied to projections. |
-| `escrow_indexer_events_dropped_total` | counter | `reason` | Events discarded (`dedupe`, `stale_cursor`, `schema_unsupported`, `decode_error`, `apply_error`). |
-| `escrow_indexer_dedupe_drops_total` | counter | `event_type` | Events skipped because `(ledger, txHash, eventIndex)` was already applied. |
-| `escrow_indexer_backfill_events_total` | counter | `outcome` | Events processed during gap backfill (`applied`, `dropped`). |
-| `escrow_indexer_backfill_runs_total` | counter | `outcome` | Backfill runs started/finished (`started`, `completed`, `failed`). |
-| `escrow_indexer_cursor_ledger` | gauge | — | Last applied ledger sequence (event cursor). |
-| `escrow_indexer_chainhead_ledger` | gauge | — | Latest observed chainhead ledger. |
-| `escrow_indexer_cursor_lag_ledgers` | gauge | — | `chainhead_ledger - cursor_ledger`; primary lag signal. |
-| `escrow_indexer_reconcile_drift_total` | counter | `surface` | Projection vs polled canonical state mismatches (`escrow`, `legal_hold`, `snapshot`, `version`). |
+| `karis_indexer_ingestion_events_total` | counter | `outcome` | Events applied or dropped as duplicates. |
+| `karis_indexer_dedupe_drops_total` | counter | — | Duplicate event idempotency keys skipped. |
+| `karis_indexer_backfill_events_total` | counter | `outcome` | Events applied or deduplicated during a gap backfill. |
+| `karis_indexer_backfill_runs_total` | counter | `outcome` | Backfill runs started, completed, or failed. |
+| `karis_indexer_cursor_ledger` | gauge | — | Last ledger atomically committed with event projections. |
+| `karis_indexer_chainhead_ledger` | gauge | — | Latest ledger observed from the RPC provider. |
+| `karis_indexer_cursor_lag_ledgers` | gauge | — | `chainhead_ledger - cursor_ledger`; primary lag signal. |
+| `karis_indexer_backfill_mode` | gauge | — | `1` when backfill is active or unresolved; otherwise `0`. |
+| `karis_indexer_backfill_progress_ledger` | gauge | — | Highest ledger confirmed during the current backfill attempt. |
 
 ### RPC wrapper metrics
 
@@ -258,11 +308,11 @@ cardinality bounded.
 
 ### Alert threshold mapping
 
-Concrete thresholds used by the runbook (`docs/OPERATOR_RUNBOOK.md`) and
-`docs/escrow-health-alerting.md`:
+Concrete thresholds used by the runbook (`docs/OPERATOR_RUNBOOK.md`):
 
-- **Cursor lag warning:** `escrow_indexer_cursor_lag_ledgers > 5` for 2m.
-- **Cursor lag critical:** `escrow_indexer_cursor_lag_ledgers > 25` for 5m.
+- **Cursor lag warning:** `karis_indexer_cursor_lag_ledgers > 5` for 2m.
+- **Cursor lag critical/page:** `karis_indexer_cursor_lag_ledgers > 25` for 5m.
+- **Backfill unresolved:** page if `karis_indexer_backfill_mode == 1` for 5m.
 - **Breaker open:** `escrow_rpc_breaker_state == 2` for 1m.
 - **RPC retry storm:** `rate(escrow_rpc_retries_total[5m]) > 1` per method.
 - **Dedupe anomaly:** `rate(escrow_indexer_dedupe_drops_total[5m])` sustained above baseline.

@@ -271,6 +271,25 @@ cargo llvm-cov \
 ls target/wasm32v1-none/release/karis-ky_escrow.wasm
 ```
 
+### Local WASM size attribution
+
+For CI-equivalent function-level attribution, install Twiggy and run the
+attribution script against a release WASM. Add `--baseline-wasm <path>` to
+compare symbols against another build; when a prior build is available, CI
+includes the largest growth and shrinkage symbols in the job summary if the
+size gate fails or the total binary changes by at least 1%.
+
+```bash
+cargo install twiggy --version 0.8.0 --locked
+cargo build --target wasm32v1-none --release -p karis_ky_escrow
+python3 scripts/wasm_size_attribution.py \
+  --wasm target/wasm32v1-none/release/karis_ky_escrow.wasm \
+  --out-dir /tmp/wasm-size-attribution
+```
+
+See the [dependency policy](escrow-dependency-policy.md#wasm-size-attribution)
+for the baseline-build and symbol-diff commands.
+
 ### Contract security checklist
 
 - [ ] `admin` is a multisig or governed contract (not an EOA alone).
@@ -568,16 +587,33 @@ Operators should set up alerts for:
 See [`docs/DEPLOYER_SECURITY.md`](DEPLOYER_SECURITY.md) §3.1 for event
 monitoring setup.
 
+### Indexer resume and gap recovery
+
+The indexer cursor is stored in the same SQLite transaction as the event
+idempotency keys and projection writes. Restart the worker with the same
+persistent database file; it resumes at the last committed ledger and replays
+an interrupted batch safely. Do not delete the database or move the cursor
+forward manually.
+
+When ledger range checks find a gap, the worker enters backfill mode and asks
+the configured historical RPC source for the missing ranges. Follow
+`karis_indexer_backfill_mode`, `karis_indexer_backfill_progress_ledger`, and
+the structured progress logs. If a gap remains, the cursor does not advance:
+restore historical RPC availability and retry the worker. Confirm backfill
+completion and cursor catch-up before closing the incident.
+
 ### Prometheus alert thresholds (concrete metric names)
 
 The backend exposes Prometheus metrics at `/metrics` (see
 [`docs/escrow-indexer.md`](escrow-indexer.md) for the full metric catalogue).
-Alert rules should reference the following series:
+Configure these indexer rules in the paging alert manager:
 
 | Signal | Metric | Suggested threshold |
 |--------|--------|---------------------|
-| Ingestion drops | `escrow_ingestion_dropped_total` | `increase(escrow_ingestion_dropped_total[5m]) > 0` |
-| Cursor lag | `escrow_cursor_lag_seconds` | `> 60` for 5m |
+| Cursor lag warning | `karis_indexer_cursor_lag_ledgers` | `> 5` for 2m |
+| Cursor lag critical/page | `karis_indexer_cursor_lag_ledgers` | `> 25` for 5m |
+| Backfill stalled/page | `karis_indexer_backfill_mode` | `== 1` for 5m |
+| Backfill failures | `karis_indexer_backfill_runs_total{outcome="failed"}` | `increase(...[5m]) > 0` |
 | RPC breaker open | `escrow_rpc_breaker_state` | `== 1` for 2m |
 | RPC retries | `escrow_rpc_retries_total` | `rate(escrow_rpc_retries_total[5m]) > 1` |
 | HTTP latency | `escrow_http_request_duration_seconds` | p95 `> 1.0` for 10m |
