@@ -908,3 +908,49 @@ pub struct EscrowCloned {
     /// New amount for the cloned escrow.
     pub new_amount: i128,
 }
+
+/// Emitted when [`LiquifactEscrow::notify_settlement`] fails to invoke the settlement notifier contract.
+///
+/// Settlement proceeds to completion despite the failure (settlement finality is not dependent on notifier liveness).
+/// The `retry_pending` flag indicates whether an operator may attempt `retry_settlement_notification` to re-invoke the notifier.
+///
+/// Per ADR-003, failure modes include:
+/// - Notifier contract revert
+/// - Notifier returning malformed data (non-unit type)
+/// - Notifier gas exhaustion during simulation
+///
+/// # Operational response
+///
+/// When `retry_pending = true`, the operator may call `retry_settlement_notification(invoice_id)` to attempt
+/// re-delivery after the notifier is fixed. When `retry_pending = false`, the operator should investigate
+/// the recorded error message and determine whether manual intervention (or notifier upgrade) is required.
+///
+/// If the notifier is permanently misconfigured, the operator may invoke `clear_settlement_notification_retry(invoice_id)`
+/// to suppress the pending flag and allow the escrow to proceed to archival.
+#[contractevent]
+pub struct SettlementNotificationFailed {
+    #[topic]
+    pub name: Symbol,
+    #[topic]
+    pub invoice_id: Symbol,
+    pub notifier_contract: Address,
+    pub error_message: String,
+    pub retry_pending: bool,
+    pub failed_at_ledger_timestamp: u64,
+}
+
+/// Emitted when [`LiquifactEscrow::retry_settlement_notification`] successfully re-invokes the notifier
+/// after a prior failure.
+///
+/// Clears the `settlement_notification_pending_retry` flag when successful.
+#[contractevent]
+pub struct SettlementNotificationRetried {
+    #[topic]
+    pub name: Symbol,
+    #[topic]
+    pub invoice_id: Symbol,
+    pub notifier_contract: Address,
+    pub retry_succeeded: bool,
+    pub error_message: Option<String>,
+    pub retried_at_ledger_timestamp: u64,
+}

@@ -151,6 +151,13 @@ pub enum DataKey {
     /// **Fee basis:** Deducted from the gross coupon (yield), **never** from principal.
     /// **Application point:** [`LiquifactEscrow::settle`] — transferred to treasury after settlement.
     FeePercentage,
+    /// When true, indicates that a settlement notification to the external notifier contract failed
+    /// and the operator may invoke [`LiquifactEscrow::retry_settlement_notification`] to re-attempt delivery.
+    /// Absent ⇒ `false` (no retry pending, or notifier not configured).
+    SettlementNotificationPendingRetry,
+    /// Error message from the most recent failed settlement notification attempt.
+    /// Absent when no failure has occurred or after a successful retry.
+    SettlementNotificationErrorMessage,
 }
 
 pub(crate) struct PerInvestorStorage<'a> {

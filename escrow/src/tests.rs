@@ -71,6 +71,7 @@ mod properties_funding;
 mod read_only_invariant;
 mod secure_rng;
 mod settlement;
+mod settlement_notifier_failures;
 mod settle_gas_benchmark;
 mod sharding_aggregate_benchmark;
 mod storage_key_cost_benchmark;

@@ -1279,6 +1279,25 @@ impl LiquifactEscrow {
         Self::notify_settlement_impl(env)
     }
 
+    /// Retry a failed settlement notification after the settlement notifier contract has been fixed.
+    ///
+    /// Settlement proceeds to completion even if the initial `notify_settlement` fails (per ADR-003).
+    /// This entrypoint allows operators to explicitly retry delivery after the notifier is fixed.
+    ///
+    /// # Authorization
+    /// Requires the current [`InvoiceEscrow::admin`] authorization.
+    ///
+    /// # Errors
+    /// - [`EscrowError::InvestorClaimNotSettled`] if escrow is not settled (status != 2).
+    /// - [`EscrowError::SettlementNotifierNotSet`] if no notifier is configured.
+    /// - [`EscrowError::NoSettlementNotificationRetryPending`] if no retry is pending.
+    ///
+    /// # Returns
+    /// `true` if the retry succeeded; `false` if it failed again (may retry again later).
+    pub fn retry_settlement_notification(env: Env) -> bool {
+        Self::retry_settlement_notification_impl(env)
+    }
+
     pub fn settle(env: Env, partial_amount: Option<i128>) -> InvoiceEscrow {
         Self::settle_impl(env, partial_amount)
     }

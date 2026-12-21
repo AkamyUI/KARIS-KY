@@ -247,24 +247,142 @@ impl LiquifactEscrow {
             .unwrap_or_else(|| fail(&env, EscrowError::SettlementNotifierNotSet));
 
         let now = env.ledger().timestamp();
-        let args = soroban_sdk::vec![
+        
+        // Invoke notifier with bounded error handling (ADR-003).
+        // Failure does not revert; it is recorded for operator-driven retry.
+        let (success, error_msg) = crate::external_calls::notify_settlement_with_bounded_catch(
             &env,
-            escrow.invoice_id.to_val(),
-            escrow.funded_amount.into_val(&env),
-            escrow.yield_bps.into_val(&env),
-            now.into_val(&env),
-        ];
-        env.invoke_contract::<()>(&notifier, &symbol_short!("on_settle"), args);
+            &notifier,
+            escrow.invoice_id.clone(),
+            escrow.funded_amount,
+            escrow.yield_bps,
+            now,
+        );
 
-        SettlementNotifierInvoked {
-            name: symbol_short!("notify_ok"),
-            invoice_id: escrow.invoice_id.clone(),
+        if success {
+            // Notifier succeeded; clear any pending retry flag and emit success event.
+            env.storage()
+                .instance()
+                .set(&DataKey::SettlementNotificationPendingRetry, &false);
+            env.storage()
+                .instance()
+                .remove(&DataKey::SettlementNotificationErrorMessage);
+
+            SettlementNotifierInvoked {
+                name: symbol_short!("notify_ok"),
+                invoice_id: escrow.invoice_id.clone(),
+                notifier_contract: notifier,
+                funded_amount: escrow.funded_amount,
+                yield_bps: escrow.yield_bps,
+                settled_at_ledger_timestamp: now,
+            }
+            .publish(&env);
+        } else {
+            // Notifier failed; record for operator retry (settlement proceeds).
+            let error_msg_str = error_msg.unwrap_or_else(|| {
+                soroban_sdk::String::from_str(&env, "Unknown notifier error")
+            });
+            
+            env.storage()
+                .instance()
+                .set(&DataKey::SettlementNotificationPendingRetry, &true);
+            env.storage()
+                .instance()
+                .set(&DataKey::SettlementNotificationErrorMessage, &error_msg_str);
+
+            SettlementNotificationFailed {
+                name: symbol_short!("notify_fail"),
+                invoice_id: escrow.invoice_id.clone(),
+                notifier_contract: notifier,
+                error_message: error_msg_str.clone(),
+                retry_pending: true,
+                failed_at_ledger_timestamp: now,
+            }
+            .publish(&env);
+        }
+    }
+
+    /// Retry a failed settlement notification after the notifier contract has been fixed.
+    ///
+    /// # Authorization
+    /// Requires admin authorization.
+    ///
+    /// # Errors
+    /// - [`EscrowError::InvestorClaimNotSettled`] if escrow is not in settled status (2).
+    /// - [`EscrowError::SettlementNotifierNotSet`] if no notifier is configured.
+    /// - [`EscrowError::NoSettlementNotificationRetryPending`] if no retry is pending (prior success or no failure).
+    pub(crate) fn retry_settlement_notification_impl(env: Env) -> bool {
+        let escrow = Self::load_escrow_require_admin(&env);
+
+        ensure(
+            &env,
+            escrow.status == 2,
+            EscrowError::InvestorClaimNotSettled,
+        );
+
+        let notifier: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::SettlementNotifierContract)
+            .unwrap_or_else(|| fail(&env, EscrowError::SettlementNotifierNotSet));
+
+        let retry_pending: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::SettlementNotificationPendingRetry)
+            .unwrap_or(false);
+        
+        ensure(
+            &env,
+            retry_pending,
+            EscrowError::NoSettlementNotificationRetryPending,
+        );
+
+        let now = env.ledger().timestamp();
+        
+        // Attempt re-invocation with the same bounded catch wrapper.
+        let (success, error_msg) = crate::external_calls::notify_settlement_with_bounded_catch(
+            &env,
+            &notifier,
+            escrow.invoice_id.clone(),
+            escrow.funded_amount,
+            escrow.yield_bps,
+            now,
+        );
+
+        if success {
+            // Retry succeeded; clear the pending flag and error message.
+            env.storage()
+                .instance()
+                .set(&DataKey::SettlementNotificationPendingRetry, &false);
+            env.storage()
+                .instance()
+                .remove(&DataKey::SettlementNotificationErrorMessage);
+        } else {
+            // Retry still failing; update the error message.
+            let new_error_msg = error_msg.unwrap_or_else(|| {
+                soroban_sdk::String::from_str(&env, "Unknown notifier error on retry")
+            });
+            env.storage()
+                .instance()
+                .set(&DataKey::SettlementNotificationErrorMessage, &new_error_msg);
+        }
+
+        SettlementNotificationRetried {
+            name: symbol_short!("notify_retry"),
+            invoice_id: escrow.invoice_id,
             notifier_contract: notifier,
-            funded_amount: escrow.funded_amount,
-            yield_bps: escrow.yield_bps,
-            settled_at_ledger_timestamp: now,
+            retry_succeeded: success,
+            error_message: if !success {
+                error_msg
+            } else {
+                None
+            },
+            retried_at_ledger_timestamp: now,
         }
         .publish(&env);
+
+        success
     }
 
     pub(crate) fn settle_impl(env: Env, partial_amount: Option<i128>) -> InvoiceEscrow {
