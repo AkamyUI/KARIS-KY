@@ -4,8 +4,22 @@ Soroban smart contracts for karis-ky, the invoice liquidity network on Stellar.
 This repository contains the `escrow` contract that holds investor funds for
 tokenized invoices until settlement and is maintained under the `karis-ky` project name.
 
-> **Security:** To report a vulnerability, please follow our [security policy](SECURITY.md).
-> Do not open public issues for security reports.
+📚 **[Full documentation index →](docs/INDEX.md)**
+
+---
+
+## Prerequisites
+
+- Rust 1.70+ (stable)
+- `wasm32v1-none` target for WASM builds: `rustup target add wasm32v1-none`
+- Soroban / Stellar CLI (optional — for deployment and contract interaction)
+
+For local development and CI, Rust alone is sufficient.
+
+### SDK Examples
+
+Common integration patterns are demonstrated in [`examples/basic_workflow.rs`](examples/basic_workflow.rs):
+init, fund, settle, claim, tiered yield, oracle settlement, and NFT minting workflows.
 
 ---
 
