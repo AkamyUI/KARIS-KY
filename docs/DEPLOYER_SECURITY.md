@@ -421,6 +421,7 @@ The following follow-ups track the unmitigated high-impact powers identified abo
 
 ## References
 
+- [`docs/DEPENDENCY_POLICY.md`](DEPENDENCY_POLICY.md) — Supply chain security: GitHub Actions commit SHA pinning, Cargo/npm dependency auditing, and emergency response for CVEs.
 - [`docs/OPERATOR_RUNBOOK.md`](OPERATOR_RUNBOOK.md) — Redeploy vs. upgrade decisions, WASM update ceremony, and **legal hold + dispute pause interaction matrix** (§8).
 - [`docs/escrow-security-checklist.md`](escrow-security-checklist.md) — Auth matrix, invariants, and threat model.
 - [`docs/escrow-events.md`](escrow-events.md) — Event schema and monitoring targets.

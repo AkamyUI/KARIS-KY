@@ -6,6 +6,13 @@
 #   arrives as its own individual PR for explicit review.
 # - Auto-merge is NOT enabled; every grouped PR still requires manual review.
 #
+# GitHub Actions must be pinned to full 40-character commit SHAs, not floating
+# tags (e.g., v1, v2.0). Floating tags can be retagged or compromised, allowing
+# a malicious action to run with workflow permissions. When Dependabot files a
+# PR updating an action, the commit SHA must be preserved and the version tag
+# added as a comment. See docs/DEPENDENCY_POLICY.md for the rationale and
+# procedure.
+#
 # Validate changes with `dependabot validate .github/dependabot.yml` or a
 # YAML schema check against the Dependabot v2 schema.
 
