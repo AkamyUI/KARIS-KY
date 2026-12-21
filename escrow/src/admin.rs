@@ -740,6 +740,11 @@ impl LiquifactEscrow {
     /// in a single host invocation.
     pub(crate) fn get_escrow_summary_impl(env: Env) -> EscrowSummary {
         let escrow = Self::get_escrow_impl(env.clone());
+        // Derive has_maturity_lock from the already-loaded escrow instead of calling
+        // has_maturity_lock_impl, which would trigger a redundant DataKey::Escrow read.
+        // Issue #1165: optimization to reduce storage access from 2 → 1 read of DataKey::Escrow.
+        let has_maturity_lock = escrow.maturity > 0;
+        
         let legal_hold = Self::get_legal_hold_impl(env.clone());
         let legal_hold_reason = Self::get_legal_hold_reason_impl(env.clone());
         let funding_close_snapshot_opt = Self::get_funding_close_snapshot_impl(env.clone());
@@ -765,7 +770,7 @@ impl LiquifactEscrow {
 
         EscrowSummary {
             escrow,
-            has_maturity_lock: Self::has_maturity_lock_impl(env.clone()),
+            has_maturity_lock,
             legal_hold,
             funding_close_snapshot,
             unique_funder_count,
