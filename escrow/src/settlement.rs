@@ -823,7 +823,8 @@ impl LiquifactEscrow {
         }
 
         let not_before: u64 =
-            Self::get_persistent_investor_claim_not_before(&env, investor.clone());
+            Self::get_persistent_investor_claim_not_before(&env, investor.clone())
+                .min(escrow.maturity);
 
         if now < not_before {
             let context_msg = if not_before > 0 {
