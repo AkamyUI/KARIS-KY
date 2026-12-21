@@ -42,17 +42,11 @@ fn expected_settle_pool(principal: i128, yield_bps: i64) -> i128 {
         .expect("yield coupon overflow")
         .checked_div(10_000)
         .expect("yield coupon divide by zero");
-    principal
-        .checked_add(coupon)
-        .expect("settle pool overflow")
+    principal.checked_add(coupon).expect("settle pool overflow")
 }
 
 /// Compute expected pro-rata payout for an investor (floor division).
-fn expected_payout(
-    investor_contribution: i128,
-    total_principal: i128,
-    settle_pool: i128,
-) -> i128 {
+fn expected_payout(investor_contribution: i128, total_principal: i128, settle_pool: i128) -> i128 {
     investor_contribution
         .checked_mul(settle_pool)
         .expect("payout numerator overflow")
@@ -98,6 +92,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         // Single investor funds to target (no overfunding).
@@ -160,6 +155,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         let mut investors = Vec::new();
@@ -228,6 +224,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         let mut investors = Vec::new();
@@ -316,6 +313,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         let investor = Address::generate(&env);
@@ -386,6 +384,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         let mut investors = Vec::new();
@@ -448,6 +447,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         let mut investors = Vec::new();
@@ -533,6 +533,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         client.fund(&investor, &total_funded);
@@ -598,6 +599,7 @@ proptest! {
             &None,
             &None,
             &None,
+        &None,
         );
 
         client.fund(&investor_a, &contrib_a);
@@ -656,6 +658,7 @@ fn test_yield_lifecycle_complete() {
         &token,
         &None,
         &treasury,
+        &None,
         &None,
         &None,
         &None,

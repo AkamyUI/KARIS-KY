@@ -93,7 +93,9 @@ Week 6:   Documentation & Release  [28 hours]
 QUALITY TARGETS
 ─────────────────────────────────────────────────────────────────────────────
 
-Test Coverage:           ≥ 95%
+Test Coverage:           ≥ 95% global line floor; active module floors are
+                         enforced in CI. See docs/coverage-policy.md for the
+                         threshold table, exemptions, and retained reports.
 Trace Overhead:          < 1% (when disabled)
 Benchmark Regression:    ±10% detection
 Parallel Speedup:        3-4x (off-contract)

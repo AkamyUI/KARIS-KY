@@ -33,6 +33,15 @@ This contract’s funding accounting and state transitions are intended to obey 
 
 These invariants are validated with randomized property tests in `escrow/src/tests/properties.rs`.
 
+## Executable numeric examples
+
+These asserted rustdoc examples call the same helpers used by the contract:
+
+- [Payout computation](../escrow/src/numeric_examples/payout.md#payout-computation)
+- [Fee application](../escrow/src/numeric_examples/fee.md#fee-application)
+- [Tier selection](../escrow/src/numeric_examples/tier.md#tier-selection)
+- [Yield slippage](../escrow/src/numeric_examples/slippage.md#yield-slippage)
+
 ## Integration Guidance
 
 - Off-chain callers should validate amount and lock-duration inputs before submitting transactions, especially when simulating near integer limits.

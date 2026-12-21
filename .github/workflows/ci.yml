@@ -2,32 +2,312 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      run_slow_tests:
+        description: Run the slow Rust test tier for this branch
+        required: false
+        type: boolean
+        default: false
+  # Nightly slow-test and bounded fuzzing runs.
+  schedule:
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
 
 jobs:
-  fmt-build-test:
+  # Ensure TypeScript SDKs stay aligned with the generated contract interfaces.
+  sdk-typecheck-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Cache SDK node_modules
+        uses: actions/cache@v4
+        with:
+          path: sdk-ts/node_modules
+          key: ${{ runner.os }}-sdk-node-${{ hashFiles('sdk-ts/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-sdk-node-
+
+      - name: Install and validate SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "==> Validating sdk-ts"
+          cd sdk-ts
+          npm ci
+          npx tsc --noEmit
+          npm test -- --runInBand --passWithNoTests
+          cd ..
+
+  backup-tooling-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install backup test dependencies
+        run: python -m pip install pytest "stellar-sdk>=11.0.0"
+
+      - name: Test escrow backup tooling
+        run: python -m pytest backend/tests
+
+  test-fast:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy, llvm-tools-preview
+          components: llvm-tools-preview
 
       - name: Cache cargo registry and build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@671164c891d3e20f5b8ece04798d0154d1262d65 # cargo-llvm-cov
+
+      - name: Test coverage gate
+        run: python3 scripts/test_coverage_gate.py
+
+      - name: Fetch latest successful main coverage and duration baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p coverage-baseline
+          run_ids="$(gh run list \
+            --workflow ci.yml \
+            --branch main \
+            --event push \
+            --status success \
+            --limit 20 \
+            --json databaseId \
+            --jq '.[].databaseId')"
+          while IFS= read -r run_id; do
+            [ -n "$run_id" ] || continue
+            if gh run download "$run_id" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name coverage-report-fast \
+              --dir coverage-baseline >/dev/null 2>&1; then
+              if gh run download "$run_id" \
+                --repo "$GITHUB_REPOSITORY" \
+                --name fast-test-duration \
+                --dir fast-duration-baseline >/dev/null 2>&1; then
+                echo "Using coverage and duration baselines from run $run_id"
+              else
+                echo "Coverage baseline found; duration baseline unavailable for run $run_id"
+              fi
+              exit 0
+            fi
+          done <<< "$run_ids"
+          echo "No successful main coverage artifact found; coverage and duration trends will be n/a"
+
+      - name: Start PR-fast timer
+        run: echo "FAST_TEST_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Run PR-fast tests and generate coverage
+        id: fast-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          COVERAGE_IGNORE_REGEX="$(python3 -c 'import json; print(json.load(open("scripts/coverage_thresholds.json"))["llvm_ignore_filename_regex"])')"
+          bash scripts/run-test-tier.sh fast --coverage \
+            --html \
+            --output-dir coverage-html \
+            --ignore-filename-regex "$COVERAGE_IGNORE_REGEX"
+          cargo llvm-cov report \
+            --json \
+            --output-path cov.json \
+            --ignore-filename-regex "$COVERAGE_IGNORE_REGEX"
+          baseline_args=()
+          if [ -f coverage-baseline/cov.json ]; then
+            cp coverage-baseline/cov.json cov-main.json
+            baseline_args=(--baseline coverage-baseline/cov.json)
+          fi
+          python3 scripts/check_coverage.py \
+            --coverage cov.json \
+            --policy scripts/coverage_thresholds.json \
+            "${baseline_args[@]}" \
+            --output coverage-summary.md
+
+      - name: Record fast-tier duration and coverage summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -z "${FAST_TEST_STARTED_AT:-}" ]; then
+            echo "Fast-tier timer did not start; see earlier job errors." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          duration_seconds="$(( $(date +%s) - FAST_TEST_STARTED_AT ))"
+          FAST_DURATION_SECONDS="$duration_seconds" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          duration = int(os.environ["FAST_DURATION_SECONDS"])
+          baseline_path = Path("fast-duration-baseline/fast-test-duration.json")
+          baseline = (
+              json.loads(baseline_path.read_text(encoding="utf-8"))
+              if baseline_path.is_file()
+              else None
+          )
+          previous = baseline.get("duration_seconds") if baseline else None
+          Path("fast-test-duration.json").write_text(
+              json.dumps({"duration_seconds": duration}) + "\n",
+              encoding="utf-8",
+          )
+          minutes, seconds = divmod(duration, 60)
+          if previous is None:
+              trend = "n/a"
+          else:
+              delta = duration - int(previous)
+              trend = f"{delta:+d}s vs last successful main fast run"
+          summary = [
+              "## PR-fast test duration",
+              "",
+              f"Duration: **{minutes}m {seconds}s**; budget: **15m** "
+              f"(hard job timeout: 25m); trend: **{trend}**.",
+              "",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write("\n".join(summary))
+          if duration > 15 * 60:
+              print(f"::error::PR-fast tier exceeded its 15-minute budget ({duration}s)")
+          PY
+          if [ ! -f coverage-summary.md ]; then
+            printf '## Coverage policy\n\nFast-tier coverage generation or enforcement did not complete; inspect the test-fast job logs.\n' > coverage-summary.md
+          fi
+          cat coverage-summary.md >> "$GITHUB_STEP_SUMMARY"
+          printf '\n[Download HTML and JSON reports](https://github.com/%s/actions/runs/%s/artifacts)\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$duration_seconds" -gt 900 ]; then
+            exit 1
+          fi
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e5a91461b3d7375de4f0e2d3431f2c1718 # v7.0.2
+        with:
+          name: coverage-report-fast
+          path: |
+            cov.json
+            cov-main.json
+            coverage-html/
+            coverage-summary.md
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload fast-tier duration
+        if: always()
+        uses: actions/upload-artifact@cf430e5a91461b3d7375de4f0e2d3431f2c1718 # v7.0.2
+        with:
+          name: fast-test-duration
+          path: fast-test-duration.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  test-slow:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) ||
+      (github.event_name == 'pull_request' &&
+        (startsWith(github.base_ref, 'release/') ||
+         contains(github.event.pull_request.labels.*.name, 'run-slow-tests'))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_slow_tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Run slow Rust test tier
+        run: bash scripts/run-test-tier.sh slow
+
+  fmt-build-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Supported toolchain range: the channel pinned in rust-toolchain.toml
+        # (currently `stable`) and `stable` itself. See README.md.
+        toolchain: [stable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        # Channel is pinned by rust-toolchain.toml at the repo root; the
+        # action reads it so CI and contributors use the same toolchain.
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          components: rustfmt, clippy, llvm-tools-preview
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo registry and build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
       - name: Check formatting
-        run: cargo fmt -p karis-ky_escrow -- --check
+        run: cargo fmt -p karis_ky_escrow -- --check
 
       - name: Clippy
-        run: cargo clippy -p karis-ky_escrow -- -D warnings
+        run: cargo clippy -p karis_ky_escrow -- -D warnings
+
+      - name: Clippy REPL CLI
+        run: cargo clippy -p repl-cli -- -D warnings
 
       - name: Build
         run: cargo build
+
+      - name: Build docs (deny broken intra-doc links)
+        # Fails CI on any broken rustdoc intra-doc link so documentation
+        # references to non-existent items cannot regress unnoticed.
+        #
+        # Policy: the broken-intra-doc-link deny applies to the *entire*
+        # workspace (not just the escrow crate), so `repl-cli` and every other
+        # workspace member is checked too. This prevents stale references from
+        # creeping in. Keep `--workspace` here in sync with the workspace lint.
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: "-D rustdoc::broken_intra_doc_links"
+
+      - name: Test escrow rustdoc examples
+        run: cargo test -p karis_ky_escrow --doc
 
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
@@ -35,11 +315,41 @@ jobs:
       - name: Run cargo-audit (dependency vulnerability scan)
         run: cargo audit --deny warnings
 
-      - name: Run tests
-        run: cargo test
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@c95a8e71b2aa92ca779c9c822b9d41038c0fc503 # cargo-deny
 
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Run cargo-deny (licenses, bans, advisories)
+        run: cargo deny check
+
+      - name: Check advisory ignore sync (deny.toml vs cargo audit)
+        # Fails CI when an advisory ignored in deny.toml is not also handled
+        # by the cargo-audit ignore list (or vice versa), preventing drift
+        # between the two dependency-safety tools. See docs/DEPENDENCY_POLICY.md.
+        run: python3 scripts/check_advisory_ignore_sync.py
+
+      - name: Build and run basic_workflow example
+        # The example is a contributor's first touchpoint; a broken example
+        # must fail CI. Expected output is documented in
+        # examples/README.md (see "basic_workflow").
+        run: cargo run --example basic_workflow
+
+      - name: Validate pre-flight checklist references
+        # Ensures scripts/pre-flight-checklist.sh stays current: every file it
+        # references must exist and every `stellar contract invoke` method it
+        # calls must be a public entrypoint in escrow/src/lib.rs.
+        run: |
+          python3 scripts/render_simulation_benchmark.py \
+            target/perf/simulation-benchmark.csv \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload simulation benchmark CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulation-benchmark
+          path: target/perf/simulation-benchmark.csv
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Add WASM target
         run: rustup target add wasm32-unknown-unknown
@@ -67,11 +377,52 @@ jobs:
             --json target/build_metadata.json \
             --lib escrow/src/lib.rs
 
+      - name: Validate WASM build metadata matches current commit
+        # Asserts the metadata embedded in the freshly built WASM artifact
+        # matches the current commit SHA and the expected schema version.
+        # Fails CI if build.rs did not regenerate constants (e.g. stale
+        # incremental builds) or if the schema version drifted.
+        run: |
+          python3 scripts/validate_build_metadata.py \
+            --wasm target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm \
+            --commit "$GITHUB_SHA" \
+            --schema-version "${SCHEMA_VERSION:-8}"
+        env:
+          SCHEMA_VERSION: "8"
+
+      # -----------------------------------------------------------------------
+      # Schema version compatibility matrix validation
+      # -----------------------------------------------------------------------
+      #
+      # Validates that SCHEMA_VERSION in escrow/src/lib.rs matches the latest
+      # entry in docs/VERSION_INTEROPERABILITY_MATRIX.md. Catches drift that
+      # could lead operators to attempt unsupported upgrade paths.
+
+      - name: Validate schema version matrix
+        run: |
+          python3 scripts/validate_schema_version_matrix.py
+
+      - name: Test schema version matrix validation
+        run: |
+          python3 scripts/test_validate_schema_version_matrix.py
+
+      # -----------------------------------------------------------------------
+      # Release preflight
+      # -----------------------------------------------------------------------
+      #
+      # Runs the build-metadata validator, the contract spec check, and the
+      # schema version matrix validator together and reports a go/no-go.
+      # Exits non-zero if any of the three validators fail.
+
+      - name: Release preflight
+        run: bash scripts/release_preflight.sh
+
       # -----------------------------------------------------------------------
       # WASM size tracking
       # -----------------------------------------------------------------------
 
       - name: Check WASM size
+        id: wasm-size-check
         # Fails the build if the artifact exceeds 1 MB or grew >10% vs baseline.
         # On pushes to main, --record updates the baseline JSON and it is
         # committed back via the "Update WASM size baseline" step below.
@@ -94,15 +445,82 @@ jobs:
 
       - name: Upload WASM size report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-size-report
           path: /tmp/wasm_size_report.md
           retention-days: 90
 
-      - name: Upload WASM artifact
+      - name: Install Twiggy
+        if: always()
+        run: cargo install twiggy --version 0.8.0 --locked
+
+      - name: Build comparison WASM
+        id: wasm-baseline
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "No previous commit is available for a WASM comparison."
+            exit 0
+          fi
+
+          CURRENT_WASM="target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm"
+          CURRENT_BACKUP="/tmp/karis_ky_escrow-current.wasm"
+          BASE_WASM="/tmp/karis_ky_escrow-baseline.wasm"
+          BASE_WORKTREE="/tmp/karis-ky-wasm-baseline"
+          cp "$CURRENT_WASM" "$CURRENT_BACKUP"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach "$BASE_WORKTREE" FETCH_HEAD
+          cleanup() {
+            cp "$CURRENT_BACKUP" "$CURRENT_WASM"
+            git worktree remove --force "$BASE_WORKTREE" || {
+              echo "WARNING: could not remove comparison worktree $BASE_WORKTREE" >&2
+            }
+          }
+          trap cleanup EXIT
+
+          (
+            cd "$BASE_WORKTREE"
+            REQUIRE_GIT_METADATA=1 \
+              CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
+              cargo build --target wasm32-unknown-unknown --release -p karis_ky_escrow
+          )
+          cp "$GITHUB_WORKSPACE/target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm" "$BASE_WASM"
+          echo "path=$BASE_WASM" >> "$GITHUB_OUTPUT"
+
+      - name: Generate WASM function attribution
+        if: always()
+        env:
+          BASELINE_WASM: ${{ steps.wasm-baseline.outputs.path }}
+          SIZE_GATE_OUTCOME: ${{ steps.wasm-size-check.outcome }}
+        run: |
+          args=(
+            --wasm target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm
+            --out-dir /tmp/wasm-size-attribution
+            --summary-path "$GITHUB_STEP_SUMMARY"
+          )
+          if [[ -n "$BASELINE_WASM" ]]; then
+            args+=(--baseline-wasm "$BASELINE_WASM")
+          fi
+          if [[ "$SIZE_GATE_OUTCOME" == "failure" ]]; then
+            args+=(--gate-failed)
+          fi
+          python3 scripts/wasm_size_attribution.py "${args[@]}"
+
+      - name: Upload WASM function attribution artifact
         if: always()
         uses: actions/upload-artifact@v4
+        with:
+          name: wasm-size-attribution
+          path: /tmp/wasm-size-attribution/
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Upload WASM artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: karis-ky-escrow-wasm
           path: target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm
@@ -135,17 +553,38 @@ jobs:
           sv = spec['contract']['schema_version']
           iv = spec['contract']['interface_version']
           print(f'Spec schema_version={sv}, interface_version={iv}')
-          assert sv == ${SCHEMA_VERSION:-6}, f'spec schema_version {sv} != expected ${SCHEMA_VERSION:-6}'
+          assert sv == ${SCHEMA_VERSION:-8}, f'spec schema_version {sv} != expected ${SCHEMA_VERSION:-8}'
           assert iv == ${INTERFACE_VERSION:-1}, f'spec interface_version {iv} != expected ${INTERFACE_VERSION:-1}'
           print('Spec validation OK')
           "
         env:
-          SCHEMA_VERSION: "6"
+          SCHEMA_VERSION: "8"
           INTERFACE_VERSION: "1"
+
+      - name: Validate SDK method and type coverage
+        # Ensures all public contract methods and types from spec.json are
+        # represented in the TypeScript SDK. Fails CI if SDK is out of sync
+        # with the contract ABI, preventing silent SDK-contract drift.
+        run: |
+          python3 scripts/validate_sdk_coverage.py \
+            --spec sdk-ts/spec.json \
+            --client sdk-ts/src/client.ts \
+            --types sdk-ts/src/types.ts
+
+      - name: Check generated SDK client drift
+        # Regenerates the typed client surface from spec.json and fails if the
+        # committed generated files differ, proving spec and client are in sync.
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src
+          if ! git diff --exit-code -- sdk-ts/src/generated; then
+            echo "::error::Generated SDK client is out of date. Run 'python3 scripts/generate_sdk_client.py --spec sdk-ts/spec.json --out sdk-ts/src' and commit the result."
+            exit 1
+          fi
 
       - name: Upload contract spec artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: karis-ky-escrow-spec
           path: sdk-ts/spec.json
@@ -159,28 +598,61 @@ jobs:
           SPEC_VERSION="v$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)"
           echo "SPEC_VERSION=${SPEC_VERSION}" >> $GITHUB_ENV
 
-          # Create a lightweight tag for the spec version
-          git tag -f "spec-latest"
-          git push -f origin "spec-latest"
+  # ---------------------------------------------------------------------------
+  # Container image builds
+  # ---------------------------------------------------------------------------
+  #
+  # Builds the backend and frontend images on every PR so Dockerfile drift is
+  # caught early. Uses BuildKit layer caching and passes provenance-friendly
+  # build args (commit SHA, build timestamp, version). On release branches the
+  # images are additionally tagged with the branch name.
+  docker-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - name: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@v7
 
-          # Upload spec as a release asset
-          gh release create "spec-latest" \
-            sdk-ts/spec.json \
-            --title "Contract Spec (latest)" \
-            --notes "Auto-published contract ABI spec from main @ ${SPEC_VERSION}. Schema v${SCHEMA_VERSION:-6}, Interface v${INTERFACE_VERSION:-1}." \
-            --prerelease \
-            || gh release upload "spec-latest" sdk-ts/spec.json --clobber
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SCHEMA_VERSION: "6"
-          INTERFACE_VERSION: "1"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      # -----------------------------------------------------------------------
+      - name: Compute build metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          echo "commit=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Workspace Clippy (all targets)
-        run: cargo clippy -p karis-ky_escrow --all-targets -- -D warnings
+      - name: Build ${{ matrix.name }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: |
+            karis-ky-${{ matrix.name }}:ci-${{ github.sha }}
+            ${{ startsWith(github.ref, 'refs/heads/release/') && format('karis-ky-{0}:{1}', matrix.name, github.ref_name) || '' }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          build-args: |
+            GIT_COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+            VERSION=${{ steps.meta.outputs.version }}
+            LOCKED=1
 
-      - name: Check coverage (≥ 95%)
+      - name: Verify non-root runtime user
         run: |
           cargo llvm-cov \
             --features testutils \

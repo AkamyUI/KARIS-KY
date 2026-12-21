@@ -89,7 +89,23 @@ class ArchitectureAnalyzer:
             else:
                 name = variant
 
-            is_persistent = "Persistent" in desc or "per-investor" in desc.lower()
+            persistent_keys = {
+                "InvestorAllowlisted",
+                "InvestorClaimNotBefore",
+                "InvestorClaimed",
+                "InvestorContribution",
+                "InvestorEffectiveYield",
+                "InvestorFundingHistory",
+                "InvestorReinvestElection",
+                "InvestorReinvestTarget",
+                "InvestorReinvestedAmount",
+                "YieldDistributionShare",
+            }
+            is_persistent = (
+                "Persistent" in desc
+                or "per-investor" in desc.lower()
+                or name in persistent_keys
+            )
             self.data_keys.append(
                 DataKey(
                     name=name.strip(),
@@ -104,33 +120,40 @@ class ArchitectureAnalyzer:
         """Extract contracttype structs."""
         # Match #[contracttype] struct Name { fields }
         pattern = r"#\[contracttype\](?:\s*\n)?.*?pub struct (\w+)\s*\{([^}]+)\}"
-        matches = re.finditer(pattern, self.content, re.DOTALL | re.MULTILINE)
+        sources = [self.content]
+        types_path = self.lib_path.with_name("types.rs")
+        if types_path.exists():
+            sources.append(types_path.read_text(encoding="utf-8"))
 
-        for match in matches:
-            struct_name = match.group(1)
-            fields_str = match.group(2)
+        for source in sources:
+            matches = re.finditer(pattern, source, re.DOTALL | re.MULTILINE)
+            for match in matches:
+                struct_name = match.group(1)
+                fields_str = match.group(2)
 
-            # Extract fields: pub field: Type,
-            field_pattern = r"pub\s+(\w+)\s*:\s*([^,\n]+)"
-            fields = re.findall(field_pattern, fields_str)
-            fields = [(f, t.strip()) for f, t in fields]
+                # Extract fields: pub field: Type,
+                field_pattern = r"pub\s+(\w+)\s*:\s*([^,\n]+)"
+                fields = re.findall(field_pattern, fields_str)
+                fields = [(f, t.strip()) for f, t in fields]
 
-            # Get description from doc comments
-            desc_match = re.search(
-                rf"///.*?\n.*?pub struct {struct_name}",
-                self.content[max(0, match.start() - 500) : match.end()],
-                re.DOTALL,
-            )
-            desc = ""
-            if desc_match:
-                lines = desc_match.group(0).split("\n")
-                desc = " ".join(l.strip().lstrip("/").strip() for l in lines if "///" in l)
+                # Get description from doc comments
+                desc_match = re.search(
+                    rf"///.*?\n.*?pub struct {struct_name}",
+                    source[max(0, match.start() - 500) : match.end()],
+                    re.DOTALL,
+                )
+                desc = ""
+                if desc_match:
+                    lines = desc_match.group(0).split("\n")
+                    desc = " ".join(
+                        l.strip().lstrip("/").strip() for l in lines if "///" in l
+                    )
 
-            self.structs[struct_name] = Struct(
-                name=struct_name,
-                fields=fields,
-                description=desc[:100],
-            )
+                self.structs[struct_name] = Struct(
+                    name=struct_name,
+                    fields=fields,
+                    description=desc[:100],
+                )
 
     def extract_entrypoints(self) -> None:
         """Extract contract entrypoints (public fn on impl)."""
@@ -246,6 +269,74 @@ class MarkdownGenerator:
             desc = ep.description[:50]
             lines.append(f"| `{ep.name}()` | {auth} | {desc}... |")
         return "\n".join(lines)
+
+    @staticmethod
+    def generate_storage_cost_section() -> str:
+        """Generate the benchmark guide and summary-getter access map."""
+        return "\n".join(
+            [
+                "## Storage Access Cost Map",
+                "",
+                "The ignored Soroban budget benchmark measures direct reads and writes for each",
+                "representative storage shape. Run",
+                "`cargo test -p karis_ky_escrow storage_key_access_costs -- --ignored --nocapture`",
+                "to print the stable CSV format and current CPU-instruction/memory-byte costs.",
+                "Values are intentionally not estimated: benchmark output is environment/toolchain",
+                "specific, and the checked-in source tree must be run to record a measurement.",
+                "",
+                "| Storage shape | Representative key/value | Tier | Read CPU / memory | Write CPU / memory | Cost output class |",
+                "|---|---|---|---|---|---|",
+                "| Scalar instance | `LegalHold` / `bool` | Instance | Not measured here | Not measured here | `scalar_instance` |",
+                "| Per-investor vector | `InvestorFundingHistory(Address)` / `Vec<InvestorFundingRecord>` | Persistent | Not measured here | Not measured here | `investor_vec_persistent` |",
+                "| Bucket aggregate | Test-only `InvestorContributionBucket(u32)` / `i128` | Instance | Not measured here | Not measured here | `bucket_aggregate_fixture` |",
+                "| Snapshot blob | `Escrow` / `InvoiceEscrow` | Instance | Not measured here | Not measured here | `escrow_snapshot_blob` |",
+                "",
+                "The bucket row is a serialization-shaped fixture only: the active `DataKey`",
+                "definition does not currently declare `InvestorContributionBucket`, although",
+                "contract code references it. The summary frequency map likewise describes",
+                "referenced summary keys, some of which are absent from the enum. No storage-layout",
+                "change is made by this benchmark.",
+                "",
+                "### `get_escrow_summary` access frequency",
+                "",
+                "Counts below are per entrypoint call, derived from its getter call graph.",
+                "",
+                "| Key | Reads per call | Summary field/use |",
+                "|---|---:|---|",
+                "| `Escrow` | 2 | State and maturity-lock flag |",
+                "| `LegalHold` | 1 | Legal-hold status |",
+                "| `LegalHoldReason` | 1 | Legal-hold reason |",
+                "| `FundingCloseSnapshot` | 1 | Funding-close snapshot |",
+                "| `UniqueFunderCount` | 1 | Funder count |",
+                "| `AllowlistActive` | 1 | Allowlist status |",
+                "| `DisputePaused` | 1 | Dispute-pause status/expiry |",
+                "| `Version` | 1 | Schema version |",
+                "| `SmeCollateralPledge` | 1 | Collateral metadata |",
+                "| `PrimaryAttestationHash` | 1 | Attestation-presence flag |",
+                "| `AttestationAppendLog` | 1 | Attestation log length |",
+                "| `YieldToken` | 1 | Yield-token address |",
+                "| `OracleContract` | 1 | Oracle address |",
+                "| `NftContract` | 1 | NFT address |",
+                "| `SettlementNft` | 1 | Settlement NFT metadata |",
+                "",
+                "### Additional hot-entrypoint access counts",
+                "",
+                "`settle` counts are from `settle_gas_benchmark.rs`; read/write values are",
+                "per call and conditional accesses are noted.",
+                "",
+                "| Entrypoint | Key | Reads | Writes |",
+                "|---|---|---:|---:|",
+                "| `settle` | `Escrow` | 1 | 1 |",
+                "| `settle` | `SettledAmount` | 1 | 1 |",
+                "| `settle` | `FundingCloseSnapshot` | 1 | 0 |",
+                "| `settle` | `FeePercentage` | 1 | 0 |",
+                "| `settle` | `YieldAutoDistributionEnabled` | 1 | 0 |",
+                "",
+                "The duplicated `Escrow` read is the first optimization follow-up candidate;",
+                "the corresponding issue should retain before/after budget output when the",
+                "benchmark is run with the project toolchain.",
+            ]
+        )
 
 
 class MermaidGenerator:
@@ -594,12 +685,26 @@ Every state mutation:
     def generate_references(self) -> None:
         """Generate detailed reference tables."""
         path = self.output_dir / "storage-reference.md"
+        existing_audit = ""
+        if path.exists():
+            existing_content = path.read_text(encoding="utf-8")
+            audit_match = re.search(
+                r"(?ms)^## DataKey Storage-Placement Audit\s.*?(?=^## Contract Types|\Z)",
+                existing_content,
+            )
+            if audit_match:
+                existing_audit = audit_match.group(0).strip()
+
         sections = [
             "# Storage Reference",
             "",
             "Detailed catalog of `DataKey` variants and contract types.",
             "",
             MarkdownGenerator.generate_storage_table(self.analyzer.data_keys),
+            "",
+            MarkdownGenerator.generate_storage_cost_section(),
+            "",
+            existing_audit,
             "",
             "",
             MarkdownGenerator.generate_struct_table(self.analyzer.structs),

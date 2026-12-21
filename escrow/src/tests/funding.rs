@@ -1,4 +1,5 @@
 use super::*;
+use crate::BatchFundCompleted;
 use soroban_sdk::{Error, InvokeError};
 use std::fmt::Debug;
 
@@ -46,6 +47,8 @@ fn test_fund_and_settle() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     let funded = client.fund(&investor, &TARGET);
     assert_eq!(funded.funded_amount, TARGET);
@@ -69,6 +72,8 @@ fn test_fund_partial_then_full() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -143,6 +148,8 @@ fn test_single_investor_contribution_tracked() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&investor, &(30_000_000_000i128));
     let contribution = client.get_contribution(&investor);
@@ -183,10 +190,53 @@ fn test_repeated_funding_accumulates_contribution() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&investor, &(20_000_000_000i128));
     client.fund(&investor, &(30_000_000_000i128));
     assert_eq!(client.get_contribution(&investor), 50_000_000_000i128);
+}
+
+#[test]
+fn test_reinvest_yield_rejects_target_not_in_funding_state() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (source_client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    default_init(&source_client, &env, &admin, &sme);
+
+    let target_client = deploy(&env);
+    let target = target_client.address.clone();
+    let target_admin = Address::generate(&env);
+    let target_sme = Address::generate(&env);
+    target_client.init(
+        &target_admin,
+        &String::from_str(&env, "TARGET_ESCROW"),
+        &target_sme,
+        &TARGET,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+    let target_investor = Address::generate(&env);
+    target_client.fund(&target_investor, &TARGET);
+    target_client.settle();
+    source_client.fund(&investor, &TARGET);
+    source_client.settle();
+
+    let result = source_client.try_reinvest_yield(&investor, &target, &1_000i128);
+    assert_contract_error(result, EscrowError::ReinvestTargetEscrowNotFunding);
 }
 
 #[test]
@@ -206,6 +256,8 @@ fn test_funding_amount_accumulation_overflow_panics() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -235,6 +287,8 @@ fn test_funding_amount_overflow_does_not_mutate_state() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -284,6 +338,8 @@ fn test_fund_with_commitment_overflow_panics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund(&investor_a, &(i128::MAX - 1));
@@ -314,6 +370,8 @@ fn test_fund_with_commitment_overflow_does_not_mutate_state() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund(&investor_a, &(i128::MAX - 1));
@@ -328,6 +386,70 @@ fn test_fund_with_commitment_overflow_does_not_mutate_state() {
     assert_eq!(after.funded_amount, before.funded_amount);
     assert_eq!(after.status, 0);
     assert_eq!(client.get_contribution(&investor_b), 0);
+}
+
+#[test]
+fn test_fund_overflow_emits_typed_error() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let investor_a = Address::generate(&env);
+    let investor_b = Address::generate(&env);
+    client.init(
+        &admin,
+        &String::from_str(&env, "OVF_TYPED"),
+        &sme,
+        &i128::MAX,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Fund to near-maximum
+    client.fund(&investor_a, &(i128::MAX - 1));
+
+    // Attempt to add amount that would overflow
+    let result = client.try_fund(&investor_b, &2i128);
+    assert_contract_error(result, EscrowError::FundedAmountOverflow);
+}
+
+#[test]
+fn test_fund_with_commitment_overflow_emits_typed_error() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let investor_a = Address::generate(&env);
+    let investor_b = Address::generate(&env);
+    client.init(
+        &admin,
+        &String::from_str(&env, "OVF_COM_TYPED"),
+        &sme,
+        &i128::MAX,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Fund to near-maximum
+    client.fund(&investor_a, &(i128::MAX - 1));
+
+    // Attempt to add amount that would overflow via commitment variant
+    let result = client.try_fund_with_commitment(&investor_b, &2i128, &0u64);
+    assert_contract_error(result, EscrowError::FundedAmountOverflow);
 }
 
 /// Regression for issue #253: per-investor accounting must live in persistent storage, not instance.
@@ -350,6 +472,8 @@ fn test_per_investor_contribution_uses_persistent_storage() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -413,6 +537,8 @@ fn test_investor_contribution_overflow_panics_even_if_state_is_inconsistent() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     env.as_contract(&contract_id, || {
@@ -453,6 +579,8 @@ fn test_investor_contribution_overflow_does_not_mutate_state() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -511,6 +639,8 @@ fn test_multiple_investors_tracked_independently() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&inv_a, &(20_000_000_000i128));
     client.fund(&inv_b, &(50_000_000_000i128));
@@ -541,6 +671,8 @@ fn test_contributions_sum_equals_funded_amount() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -582,6 +714,8 @@ fn test_cost_baseline_fund_partial() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&investor, &(10_000_000_000i128));
 }
@@ -609,6 +743,8 @@ fn test_cost_baseline_fund_full() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&investor, &TARGET);
 }
@@ -628,6 +764,8 @@ fn test_cost_baseline_fund_overshoot() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -664,6 +802,8 @@ fn test_cost_baseline_fund_two_step_completion() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&investor, &(TARGET / 2));
     client.fund(&investor, &(TARGET / 2));
@@ -689,6 +829,8 @@ fn test_funding_close_snapshot_captures_overfunded_total_once() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -735,6 +877,8 @@ fn test_funding_snapshot_immutable_across_second_fund_after_funded() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund(&a, &(TARGET / 2));
     assert_eq!(client.get_funding_close_snapshot(), None);
@@ -765,6 +909,8 @@ fn test_pro_rata_weight_ratio_from_snapshot() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -819,6 +965,8 @@ fn test_tiered_yield_and_follow_on_fund() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund_with_commitment(&inv, &5_000i128, &200u64);
     assert_eq!(client.get_investor_yield_bps(&inv), 900);
@@ -854,6 +1002,8 @@ fn test_tier_selection_edges_base_vs_high_bucket() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -901,6 +1051,8 @@ fn test_fund_with_commitment_twice_panics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     client.fund_with_commitment(&inv, &5_000i128, &10u64);
     client.fund_with_commitment(&inv, &5_000i128, &10u64);
@@ -926,6 +1078,8 @@ fn test_fund_then_fund_with_commitment_panics() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -969,6 +1123,8 @@ fn test_tier_selection_ladder() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1029,6 +1185,8 @@ fn test_yield_tier_emitted_in_event() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1113,6 +1271,8 @@ fn test_yield_tier_emitted_no_tiers() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     let inv = Address::generate(&env);
@@ -1168,6 +1328,8 @@ fn test_yield_tier_emitted_between_tiers() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1233,6 +1395,8 @@ fn test_fund_with_commitment_zero_lock_behaves_as_fund() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund_with_commitment(&inv, &5_000i128, &0u64);
@@ -1262,6 +1426,8 @@ fn test_commitment_claim_time_allows_u64_max_boundary() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1308,6 +1474,8 @@ fn test_commitment_claim_time_overflow_panics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund_with_commitment(&investor, &100i128, &6u64);
@@ -1335,6 +1503,8 @@ fn test_commitment_claim_time_overflow_does_not_record_position() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1391,6 +1561,8 @@ fn test_init_bad_tier_order_panics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 }
 
@@ -1426,6 +1598,8 @@ fn test_init_tier_yield_below_base_panics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 }
 
@@ -1449,6 +1623,8 @@ fn test_differential_funding_target_eq_exact_cross() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1493,11 +1669,136 @@ fn test_ledger_sequence_recorded_in_snapshot_with_tick() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     let seq = env.ledger().sequence();
     client.fund(&inv, &1_000i128);
     let snap = client.get_funding_close_snapshot().unwrap();
     assert_eq!(snap.closed_at_ledger_sequence, seq);
+}
+
+#[test]
+fn test_funding_close_snapshot_both_fields_written_correctly() {
+    // Verify that both ledger_timestamp and ledger_sequence are correctly captured
+    // in the snapshot at the moment of the funded transition.
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = deploy(&env);
+    let admin = Address::generate(&env);
+    let sme = Address::generate(&env);
+    let inv = Address::generate(&env);
+    let (tok, tre) = free_addresses(&env);
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "SNAP_BOTH_FIELDS_01"),
+        &sme,
+        &2_000i128,
+        &5_000i64,
+        &0u64,
+        &tok,
+        &None,
+        &tre,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Set specific ledger time and sequence before funding
+    let expected_timestamp = 42_000u64;
+    let expected_sequence = 123u32;
+    env.ledger().with_mut(|ledger| {
+        ledger.timestamp = expected_timestamp;
+        ledger.sequence_number = expected_sequence;
+    });
+
+    // Fund the escrow to trigger the snapshot write
+    client.fund(&inv, &2_000i128);
+
+    // Verify both fields are correctly written
+    let snap = client
+        .get_funding_close_snapshot()
+        .expect("snapshot must be present after funding");
+    assert_eq!(
+        snap.closed_at_ledger_timestamp, expected_timestamp,
+        "ledger_timestamp must be captured from env.ledger().timestamp()"
+    );
+    assert_eq!(
+        snap.closed_at_ledger_sequence, expected_sequence,
+        "ledger_sequence must be captured from env.ledger().sequence()"
+    );
+
+    // Also verify other snapshot fields are correct
+    assert_eq!(snap.total_principal, 2_000i128);
+    assert_eq!(snap.funding_target, 2_000i128);
+}
+
+#[test]
+fn test_funding_close_snapshot_both_fields_written_after_partial_settle() {
+    // Verify that both ledger_timestamp and ledger_sequence are correctly captured
+    // in the snapshot when written during partial_settle (early close).
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, sme) = setup(&env);
+    
+    let inv = Address::generate(&env);
+    let (tok, tre) = free_addresses(&env);
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "SNAP_PARTIAL_SETTLE_01"),
+        &sme,
+        &5_000i128,
+        &8_000i64,
+        &0u64,
+        &tok,
+        &None,
+        &tre,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Partial fund (escrow remains open)
+    client.fund(&inv, &1_000i128);
+    assert_eq!(
+        client.get_funding_close_snapshot(),
+        None,
+        "snapshot must not exist yet for underfunded escrow"
+    );
+
+    // Set specific ledger time and sequence before partial_settle
+    let expected_timestamp = 99_999u64;
+    let expected_sequence = 555u32;
+    env.ledger().with_mut(|ledger| {
+        ledger.timestamp = expected_timestamp;
+        ledger.sequence_number = expected_sequence;
+    });
+
+    // Call partial_settle to close funding early
+    client.partial_settle();
+
+    // Verify both fields are correctly written in the snapshot
+    let snap = client
+        .get_funding_close_snapshot()
+        .expect("snapshot must be present after partial_settle");
+    assert_eq!(
+        snap.closed_at_ledger_timestamp, expected_timestamp,
+        "ledger_timestamp must be captured at partial_settle time"
+    );
+    assert_eq!(
+        snap.closed_at_ledger_sequence, expected_sequence,
+        "ledger_sequence must be captured at partial_settle time"
+    );
+
+    // Verify the funded_amount is captured correctly
+    assert_eq!(snap.total_principal, 1_000i128);
+    assert_eq!(snap.funding_target, 5_000i128);
 }
 
 #[test]
@@ -1519,6 +1820,8 @@ fn test_get_funding_close_snapshot_absent_before_any_funding() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1555,6 +1858,8 @@ fn test_get_funding_close_snapshot_present_after_funding_completes() {
         &tok,
         &None,
         &tre,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1610,6 +1915,8 @@ fn test_get_funding_close_snapshot_immutable_after_set() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     // Fund exactly to target — snapshot is written here.
     client.fund(&inv, &TARGET);
@@ -1651,6 +1958,8 @@ fn test_unique_funder_count_initialized_to_zero() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     assert_eq!(client.get_unique_funder_count(), 0);
 }
@@ -1670,6 +1979,8 @@ fn test_unique_funder_count_increments_on_first_investor() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1703,6 +2014,8 @@ fn test_unique_funder_count_increments_for_distinct_investors() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1759,6 +2072,8 @@ fn test_unique_funder_count_with_fund_with_commitment() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     assert_eq!(client.get_unique_funder_count(), 0);
@@ -1794,6 +2109,8 @@ fn test_max_unique_investors_cap_none_allows_unlimited() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     // Should be able to add many investors when no cap is set
@@ -1822,6 +2139,8 @@ fn test_max_unique_investors_cap_enforced_at_limit() {
         &None,
         &None,
         &Some(3u32), // Cap of 3 investors
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1868,6 +2187,8 @@ fn test_max_unique_investors_cap_blocks_excess_investors() {
         &None,
         &None,
         &Some(2u32), // Cap of 2 investors
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1920,6 +2241,8 @@ fn test_max_unique_investors_cap_blocks_fund_with_commitment() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     // First investor succeeds
@@ -1950,6 +2273,8 @@ fn test_re_funding_same_address_doesnt_count_against_cap() {
         &None,
         &None,
         &Some(1u32), // Cap of 1 investor
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -1994,6 +2319,8 @@ fn test_zero_contribution_then_non_zero_contribution_counts_as_unique_investor()
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     assert_eq!(client.get_unique_funder_count(), 0);
@@ -2030,6 +2357,8 @@ fn test_cap_validation_at_init_positive_value_required() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 }
 
@@ -2056,6 +2385,8 @@ fn test_init_panics_for_zero_cap() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 }
 
@@ -2077,6 +2408,8 @@ fn test_cap_edge_case_exact_limit_reached() {
         &None,
         &None,
         &Some(5u32), // Cap of 5 investors
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -2122,6 +2455,8 @@ fn test_cap_edge_case_exactly_one_over_limit_panics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     // Add exactly 5 investors
@@ -2153,6 +2488,8 @@ fn test_cap_with_min_contribution_floor_interaction() {
         &None,
         &Some(1_000i128), // Min contribution floor
         &Some(3u32),      // Cap of 3 investors
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -2202,6 +2539,8 @@ fn test_cap_blocks_even_with_large_contribution() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     // First investor can fund large amount
@@ -2241,6 +2580,8 @@ fn test_cap_panic_message_quality() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     // Add first investor
@@ -2275,6 +2616,8 @@ fn init_with_token<'a>(
         &token.id,
         &None,
         &treasury,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -2487,6 +2830,43 @@ fn test_refund_multiple_investors_independent() {
 }
 
 #[test]
+fn test_refund_three_investors_exactly_once() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let investors = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
+    let amounts = [TARGET / 5, TARGET / 4, TARGET / 3];
+    let total: i128 = amounts.iter().sum();
+    let (token, _) = init_with_token(&env, &client, &admin, &sme);
+    token.stellar.mint(&client.address, &total);
+
+    for (investor, amount) in investors.iter().zip(amounts.iter()) {
+        client.fund(investor, amount);
+    }
+    client.cancel_funding();
+
+    let balances_before = [
+        token.token.balance(&investors[0]),
+        token.token.balance(&investors[1]),
+        token.token.balance(&investors[2]),
+    ];
+    for (index, (investor, amount)) in investors.iter().zip(amounts.iter()).enumerate() {
+        assert!(!client.is_investor_refunded(investor));
+        client.refund(investor);
+        assert_eq!(token.token.balance(investor) - balances_before[index], *amount);
+        assert!(client.is_investor_refunded(investor));
+        assert_eq!(client.get_contribution(investor), 0);
+        assert_contract_error(
+            client.try_refund(investor),
+            EscrowError::NoContributionToRefund,
+        );
+    }
+}
+
+#[test]
 fn test_cancel_funding_preserves_funded_amount() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
@@ -2547,6 +2927,8 @@ fn test_commitment_claim_lock_preserved_after_follow_on_fund() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -2623,6 +3005,8 @@ fn test_commitment_invariant_across_multiple_follow_on_funds() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     env.ledger().with_mut(|l| l.timestamp = 2_000_000u64);
@@ -2680,6 +3064,8 @@ fn test_commitment_zero_lock_follow_on_fund_no_claim_gate() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -2748,6 +3134,8 @@ fn test_second_fund_with_commitment_panics_without_tier_table() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund_with_commitment(&inv, &3_000i128, &0u64);
@@ -2788,6 +3176,8 @@ fn test_fund_first_then_commitment_second_panics() {
         &None,
         &tre,
         &Some(tiers),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -2843,6 +3233,8 @@ fn test_fund_first_deposit_sets_base_yield_and_no_claim_gate() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund(&inv, &5_000i128);
@@ -2879,6 +3271,8 @@ fn init_with_maturity(
         &token,
         &None,
         &treasury,
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -3002,6 +3396,8 @@ fn lock_with_zero_maturity_is_always_accepted() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
     let escrow = client.fund_with_commitment(&investor, &1_000i128, &9999u64);
     assert_eq!(escrow.status, 0);
@@ -3087,6 +3483,8 @@ fn test_fund_batch_equals_n_single_funds() {
             &None,
         &None,
         &None,
+        &None,
+        &None,
         );
     }
 
@@ -3158,6 +3556,8 @@ fn test_fund_batch_per_investor_cap_rejection() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     let mut entries = SorobanVec::new(&env);
@@ -3196,11 +3596,15 @@ fn test_fund_batch_mid_batch_funded_transition() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     let inv1 = Address::generate(&env);
     let inv2 = Address::generate(&env);
     let inv3 = Address::generate(&env);
+    let inv4 = Address::generate(&env);
+    let inv5 = Address::generate(&env);
 
     let mut entries = SorobanVec::new(&env);
     // inv1 brings total to 40k (still open)
@@ -3209,22 +3613,32 @@ fn test_fund_batch_mid_batch_funded_transition() {
     entries.push_back((inv2.clone(), 55_000i128));
     // inv3 brings total to 105k (crosses funded threshold)
     entries.push_back((inv3.clone(), 10_000i128));
+    // Entries after the funded transition are still processed.
+    entries.push_back((inv4.clone(), 4_000i128));
+    entries.push_back((inv5.clone(), 6_000i128));
 
-    let result = client.fund_batch(&entries);
+    assert!(client.get_funding_close_snapshot().is_none());
+    let result = client.batch_fund(&entries);
 
     // Verify transition occurred
     assert_eq!(result.status, 1, "status should be funded (1) after batch");
-    assert_eq!(result.funded_amount, 105_000i128);
+    assert_eq!(result.funded_amount, 115_000i128);
 
     // Verify all entries were processed
     assert_eq!(client.get_contribution(&inv1), 40_000i128);
     assert_eq!(client.get_contribution(&inv2), 55_000i128);
     assert_eq!(client.get_contribution(&inv3), 10_000i128);
+    assert_eq!(client.get_contribution(&inv4), 4_000i128);
+    assert_eq!(client.get_contribution(&inv5), 6_000i128);
 
-    // Verify snapshot was captured
+    // Snapshot is captured at entry 3 and is not replaced by later batch entries.
     let snap = client.get_funding_close_snapshot();
     assert!(snap.is_some());
-    assert_eq!(snap.unwrap().total_principal, 105_000i128);
+    let snap = snap.unwrap();
+    assert_eq!(snap.total_principal, 105_000i128);
+    assert_eq!(snap.funding_target, target);
+    assert_eq!(snap.closed_at_ledger_timestamp, env.ledger().timestamp());
+    assert_eq!(snap.closed_at_ledger_sequence, env.ledger().sequence());
 }
 
 #[test]
@@ -3255,6 +3669,8 @@ fn test_fund_batch_duplicate_addresses() {
         &None,
         &None,
         &Some(per_investor_cap),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -3338,6 +3754,8 @@ fn test_fund_batch_max_batch_size() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     // Create exactly MAX_FUND_BATCH entries
@@ -3351,6 +3769,174 @@ fn test_fund_batch_max_batch_size() {
 
     // Verify all entries were processed
     assert_eq!(result.funded_amount, (MAX_FUND_BATCH as i128) * 1_000i128);
+}
+
+#[test]
+fn test_batch_fund_max_batch_size_within_instruction_budget() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    default_init(&client, &env, &admin, &sme);
+
+    let mut entries = SorobanVec::new(&env);
+    for _ in 0..MAX_FUND_BATCH {
+        entries.push_back((Address::generate(&env), 1_000i128));
+    }
+
+    env.cost_estimate().budget().reset_unlimited();
+    let budget = env.cost_estimate().budget();
+    let result = client.batch_fund(&entries);
+
+    assert_eq!(result.funded_amount, MAX_FUND_BATCH as i128 * 1_000);
+    assert!(
+        budget.cpu_instruction_cost() <= SOROBAN_TX_MAX_INSTRUCTIONS,
+        "batch_fund with {MAX_FUND_BATCH} entries exceeds the CPU instruction budget: {} > {}",
+        budget.cpu_instruction_cost(),
+        SOROBAN_TX_MAX_INSTRUCTIONS
+    );
+}
+
+#[test]
+fn test_batch_fund_rejects_51_entries() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    default_init(&client, &env, &admin, &sme);
+
+    let mut entries = SorobanVec::new(&env);
+    for _ in 0..=MAX_FUND_BATCH {
+        entries.push_back((Address::generate(&env), 1_000i128));
+    }
+
+    assert_contract_error(
+        client.try_batch_fund(&entries),
+        EscrowError::FundingBatchTooLarge,
+    );
+}
+
+#[test]
+fn test_batch_fund_is_atomic_when_last_entry_is_not_allowlisted() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    default_init(&client, &env, &admin, &sme);
+
+    let allowed_one = Address::generate(&env);
+    let allowed_two = Address::generate(&env);
+    let not_allowlisted = Address::generate(&env);
+    client.set_allowlist_active(&true);
+    client.set_investor_allowlisted(&allowed_one, &true);
+    client.set_investor_allowlisted(&allowed_two, &true);
+
+    let mut entries = SorobanVec::new(&env);
+    entries.push_back((allowed_one.clone(), 60_000_000_000i128));
+    entries.push_back((allowed_two.clone(), 40_000_000_000i128));
+    entries.push_back((not_allowlisted.clone(), 1_000i128));
+
+    assert_contract_error(
+        client.try_batch_fund(&entries),
+        EscrowError::InvestorNotAllowlisted,
+    );
+
+    assert_eq!(client.get_escrow().funded_amount, 0);
+    assert_eq!(client.get_contribution(&allowed_one), 0);
+    assert_eq!(client.get_contribution(&allowed_two), 0);
+    assert_eq!(client.get_contribution(&not_allowlisted), 0);
+    assert_eq!(client.get_unique_funder_count(), 0);
+    assert!(
+        client.get_funding_close_snapshot().is_none(),
+        "failed batch must not persist the funding-close snapshot"
+    );
+    assert!(
+        client.get_funding_close_merkle_root().is_none(),
+        "failed batch must not persist the funding-close Merkle root"
+    );
+}
+
+#[test]
+fn test_batch_fund_summary_event_payload_for_distinct_and_repeated_investors() {
+    use soroban_sdk::testutils::Events as _;
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (contract_id_distinct, client_distinct) = deploy_with_id(&env);
+    let (contract_id_repeated, client_repeated) = deploy_with_id(&env);
+    let admin = Address::generate(&env);
+    let sme = Address::generate(&env);
+    let (token, treasury) = free_addresses(&env);
+
+    for client in [&client_distinct, &client_repeated] {
+        client.init(
+            &admin,
+            &soroban_sdk::String::from_str(&env, "BATCH_EVENT"),
+            &sme,
+            &100_000i128,
+            &800i64,
+            &0u64,
+            &token,
+            &None,
+            &treasury,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+        );
+    }
+
+    let distinct_one = Address::generate(&env);
+    let distinct_two = Address::generate(&env);
+    let mut distinct_entries = SorobanVec::new(&env);
+    distinct_entries.push_back((distinct_one, 1_000i128));
+    distinct_entries.push_back((distinct_two, 2_000i128));
+    let distinct_result = client_distinct.batch_fund(&distinct_entries);
+    let distinct_summary = BatchFundCompleted {
+        name: symbol_short!("btch_fnd"),
+        invoice_id: distinct_result.invoice_id,
+        total_funded_amount: 3_000,
+        investor_count: 2,
+        escrow_funded_amount: 3_000,
+        status: 0,
+    }
+    .to_xdr(&env, &contract_id_distinct);
+
+    let repeated = Address::generate(&env);
+    let other = Address::generate(&env);
+    let mut repeated_entries = SorobanVec::new(&env);
+    repeated_entries.push_back((repeated.clone(), 1_000i128));
+    repeated_entries.push_back((other, 2_000i128));
+    repeated_entries.push_back((repeated, 3_000i128));
+    let repeated_result = client_repeated.batch_fund(&repeated_entries);
+    let repeated_summary = BatchFundCompleted {
+        name: symbol_short!("btch_fnd"),
+        invoice_id: repeated_result.invoice_id,
+        total_funded_amount: 6_000,
+        investor_count: 3,
+        escrow_funded_amount: 6_000,
+        status: 0,
+    }
+    .to_xdr(&env, &contract_id_repeated);
+
+    let events = env.events().all();
+    assert_eq!(
+        events
+            .events()
+            .iter()
+            .filter(|event| **event == distinct_summary)
+            .count(),
+        1,
+        "distinct-investor batch must emit exactly one summary with the expected payload"
+    );
+    assert_eq!(
+        events
+            .events()
+            .iter()
+            .filter(|event| **event == repeated_summary)
+            .count(),
+        1,
+        "repeated-investor batch must emit exactly one summary with the expected payload"
+    );
+    assert_eq!(client_repeated.get_unique_funder_count(), 2);
 }
 
 #[test]
@@ -3383,6 +3969,8 @@ fn test_fund_batch_preserves_event_semantics() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     let inv1 = Address::generate(&env);
@@ -3392,18 +3980,176 @@ fn test_fund_batch_preserves_event_semantics() {
     entries.push_back((inv1.clone(), 30_000i128));
     entries.push_back((inv2.clone(), 50_000i128));
 
-    client.fund_batch(&entries);
+    let result = client.fund_batch(&entries);
 
-    // Verify events emitted
+    // The deprecated entrypoint delegates to batch_fund and emits its summary event.
+    let expected_summary = BatchFundCompleted {
+        name: symbol_short!("btch_fnd"),
+        invoice_id: result.invoice_id,
+        total_funded_amount: 80_000,
+        investor_count: 2,
+        escrow_funded_amount: 80_000,
+        status: 0,
+    }
+    .to_xdr(&env, &contract_id);
     let events = env.events().all();
     assert_eq!(
-        events.events().len(),
-        2,
-        "should emit 2 EscrowFunded events"
+        events
+            .events()
+            .iter()
+            .filter(|event| **event == expected_summary)
+            .count(),
+        1,
+        "deprecated fund_batch must emit one canonical batch summary event"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Issue #237: batch_fund budget benchmark (worst-case configuration)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// MAX_FUND_BATCH = 50 was chosen without a published budget measurement. This
+// benchmark exercises `batch_fund` with exactly MAX_FUND_BATCH entries under the
+// worst-case configuration (allowlist enabled, tiered yield configured, KYC
+// checks active) and reports the CPU instruction count and memory usage against
+// the Soroban mainnet instruction budget.
+//
+// Run in release mode with:
+//     cargo test -p escrow --release -- --ignored --nocapture bench_batch_fund
+//
+// Any adjustment to MAX_FUND_BATCH is explicitly out of scope for this issue and
+// is deferred to a separate PR. No contract changes are made here.
+
+/// Soroban mainnet per-transaction CPU instruction budget (as of protocol 22).
+/// Source: `soroban-env-host` `BudgetImpl` / network config `tx_max_instructions`.
+const SOROBAN_TX_MAX_INSTRUCTIONS: u64 = 100_000_000;
+
+/// Soroban mainnet per-transaction memory budget in bytes.
+/// Source: network config `tx_memory_limit`.
+const SOROBAN_TX_MEMORY_LIMIT: u64 = 40 * 1024 * 1024;
+
+/// Worst-case `batch_fund` budget benchmark: MAX_FUND_BATCH entries with
+/// allowlist enabled, tiered yield configured, and KYC checks active.
+///
+/// Gated behind `#[ignore]` so it does not run in the default test suite; it is
+/// intended to be executed in release mode with `--ignored --nocapture`.
+#[test]
+#[ignore]
+fn bench_batch_fund_50_entries_worst_case() {
+    use soroban_sdk::testutils::Ledger as _;
+
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let client = deploy(&env);
+    let admin = Address::generate(&env);
+    let sme = Address::generate(&env);
+    let (tok, tre) = free_addresses(&env);
+
+    // Worst-case configuration: tiered yield ladder (forces tier selection on
+    // every entry) plus KYC and allowlist requirements.
+    let mut tiers = SorobanVec::new(&env);
+    tiers.push_back(YieldTier {
+        min_lock_secs: 100,
+        yield_bps: 900,
+    });
+    tiers.push_back(YieldTier {
+        min_lock_secs: 500,
+        yield_bps: 1100,
+    });
+
+    // Target large enough that all MAX_FUND_BATCH entries are processed without
+    // the escrow transitioning to funded mid-batch.
+    let target = 1_000_000_000_000i128;
+
+    client.init(
+        &admin,
+        &String::from_str(&env, "BENCH237"),
+        &sme,
+        &target,
+        &800i64,
+        &0u64,
+        &tok,
+        &None,
+        &tre,
+        &Some(tiers),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
     );
 
-    // Each event corresponds to a fund operation
-    // (Detailed event field verification depends on EscrowFunded structure)
+    // Enable the worst-case gating: KYC required and allowlist enforced.
+    client.set_kyc_required(&true);
+    client.set_allowlist_enabled(&true);
+
+    // Build exactly MAX_FUND_BATCH entries, each with a distinct, allowlisted,
+    // KYC-approved investor.
+    let mut entries = SorobanVec::new(&env);
+    for _ in 0..MAX_FUND_BATCH {
+        let inv = Address::generate(&env);
+        client.set_investor_kyc(&inv, &true);
+        client.set_allowlisted(&inv, &true);
+        entries.push_back((inv, 1_000i128));
+    }
+
+    // Measure CPU instruction count and memory usage for the batch call.
+    env.cost_estimate().budget().reset_unlimited();
+    let before = env.cost_estimate().budget();
+
+    let result = client.fund_batch(&entries);
+
+    let cpu_instructions = before.cpu_instruction_cost();
+    let memory_bytes = before.memory_bytes_cost();
+
+    // Sanity: all entries were processed.
+    assert_eq!(
+        result.funded_amount,
+        (MAX_FUND_BATCH as i128) * 1_000i128,
+        "all MAX_FUND_BATCH entries must be processed"
+    );
+
+    // Document the measurement against the mainnet budget.
+    println!("── batch_fund budget benchmark (issue #237) ──");
+    println!("entries:                 {MAX_FUND_BATCH}");
+    println!("configuration:           allowlist + tiers + KYC");
+    println!("cpu instructions:        {cpu_instructions}");
+    println!("cpu budget (mainnet):    {SOROBAN_TX_MAX_INSTRUCTIONS}");
+    println!(
+        "cpu utilization:         {:.2}%",
+        (cpu_instructions as f64 / SOROBAN_TX_MAX_INSTRUCTIONS as f64) * 100.0
+    );
+    println!("memory bytes:            {memory_bytes}");
+    println!("memory budget (mainnet): {SOROBAN_TX_MEMORY_LIMIT}");
+    println!(
+        "memory utilization:      {:.2}%",
+        (memory_bytes as f64 / SOROBAN_TX_MEMORY_LIMIT as f64) * 100.0
+    );
+
+    let fits_cpu = cpu_instructions <= SOROBAN_TX_MAX_INSTRUCTIONS;
+    let fits_memory = memory_bytes <= SOROBAN_TX_MEMORY_LIMIT;
+    println!(
+        "fits mainnet budget:     {}",
+        if fits_cpu && fits_memory {
+            "YES"
+        } else {
+            "NO"
+        }
+    );
+
+    assert!(
+        fits_cpu,
+        "batch_fund with {MAX_FUND_BATCH} entries exceeds the CPU instruction budget: \
+         {cpu_instructions} > {SOROBAN_TX_MAX_INSTRUCTIONS}"
+    );
+    assert!(
+        fits_memory,
+        "batch_fund with {MAX_FUND_BATCH} entries exceeds the memory budget: \
+         {memory_bytes} > {SOROBAN_TX_MEMORY_LIMIT}"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3433,6 +4179,8 @@ fn test_205_unique_investor_cap_typed_error_on_third_investor() {
         &None,
         &None,
         &Some(2u32), // cap = 2 distinct investors
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -3486,6 +4234,8 @@ fn test_205_existing_investor_followon_bypasses_cap() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     let inv1 = Address::generate(&env);
@@ -3524,6 +4274,8 @@ fn test_206_zero_yield_payout_equals_contribution() {
         &Address::generate(&env),
         &None,
         &Address::generate(&env),
+        &None,
+        &None,
         &None,
         &None,
         &None,
@@ -3575,6 +4327,8 @@ fn test_206_zero_yield_two_investors_pro_rata() {
         &None,
         &None,
         &None,
+        &None,
+        &None,
     );
 
     client.fund(&inv_a, &half);
@@ -3585,6 +4339,639 @@ fn test_206_zero_yield_two_investors_pro_rata() {
     // Each investor contributed half the principal; with zero yield each gets their half back.
     let payout_a = client.compute_investor_payout(&inv_a);
     let payout_b = client.compute_investor_payout(&inv_b);
-    assert_eq!(payout_a, half, "inv_a payout must equal contribution with zero yield");
-    assert_eq!(payout_b, half, "inv_b payout must equal contribution with zero yield");
+    assert_eq!(
+        payout_a, half,
+        "inv_a payout must equal contribution with zero yield"
+    );
+    assert_eq!(
+        payout_b, half,
+        "inv_b payout must equal contribution with zero yield"
+    );
+}
+
+/// BUG-013: Test that FundingCloseSnapshot emits a warning when snapshot timestamp >= maturity_date.
+/// This test verifies the fix for the issue where funding closes after the invoice maturity date,
+/// which creates a logically inconsistent state. The fix emits EscrowHealthWarning with type 4004.
+#[test]
+fn test_funding_close_snapshot_validates_against_maturity() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    let target = 100_000_000_000i128;
+
+    // Get current ledger timestamp
+    let now = env.ledger().timestamp();
+
+    // Set maturity to a past time (5000 seconds ago) to simulate misconfigured time or fast ledger
+    let maturity_in_past = now.saturating_sub(5000);
+
+    // Initialize escrow with maturity in the past
+    client.init(
+        &admin,
+        &String::from_str(&env, "BUG013"),
+        &sme,
+        &target,
+        &800i64,
+        &maturity_in_past,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Fund to reach the target—this should create FundingCloseSnapshot with current timestamp
+    // which is >= maturity, triggering the warning.
+    client.fund(&investor, &target);
+
+    // Verify escrow transitioned to funded status
+    let escrow = client.get_escrow();
+    assert_eq!(
+        escrow.status, 1,
+        "Escrow should be funded after reaching target"
+    );
+
+    // Check the health metrics to verify warning was emitted
+    let (warning_type, funded_ratio_bps, time_to_maturity_secs) = client.check_escrow_health();
+
+    assert_eq!(
+        warning_type, 4004,
+        "Snapshot after maturity should emit warning type 4004 (FundingClosedAfterMaturity)"
+    );
+    assert_eq!(
+        funded_ratio_bps, 10000,
+        "Funded ratio should be 10000 bps (100%)"
+    );
+    assert!(
+        time_to_maturity_secs < 0,
+        "Time to maturity should be negative (in the past)"
+    );
+}
+
+/// BUG-013: Test that partial_settle also validates FundingCloseSnapshot against maturity.
+/// This verifies the warning is emitted in both fund_impl and partial_settle code paths.
+#[test]
+fn test_partial_settle_close_snapshot_validates_against_maturity() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    let target = 100_000_000_000i128;
+    let half_target = target / 2;
+
+    // Get current ledger timestamp
+    let now = env.ledger().timestamp();
+
+    // Set maturity to a past time
+    let maturity_in_past = now.saturating_sub(3000);
+
+    // Initialize escrow with maturity in the past
+    client.init(
+        &admin,
+        &String::from_str(&env, "BUG013B"),
+        &sme,
+        &target,
+        &800i64,
+        &maturity_in_past,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Fund only half the target (escrow stays in open status)
+    client.fund(&investor, &half_target);
+
+    // Verify escrow is still open
+    let escrow = client.get_escrow();
+    assert_eq!(
+        escrow.status, 0,
+        "Escrow should be open after partial funding"
+    );
+
+    // Call partial_settle to transition to funded early
+    // This also creates a FundingCloseSnapshot
+    client.partial_settle();
+
+    // Verify escrow transitioned to funded status
+    let escrow = client.get_escrow();
+    assert_eq!(
+        escrow.status, 1,
+        "Escrow should be funded after partial_settle"
+    );
+
+    // Check the health metrics to verify warning was emitted
+    let (warning_type, funded_ratio_bps, time_to_maturity_secs) = client.check_escrow_health();
+
+    assert_eq!(
+        warning_type, 4004,
+        "Snapshot after maturity (partial_settle) should emit warning type 4004"
+    );
+    assert!(
+        funded_ratio_bps < 10000,
+        "Funded ratio should be less than 100%"
+    );
+    assert!(
+        time_to_maturity_secs < 0,
+        "Time to maturity should be negative (in the past)"
+    );
+}
+
+/// BUG-013: Test that no warning is emitted when snapshot timestamp < maturity.
+/// This is the happy path—funding closes before maturity should not emit warning 4004.
+#[test]
+fn test_funding_close_snapshot_before_maturity_no_warning() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    let target = 100_000_000_000i128;
+
+    // Get current ledger timestamp
+    let now = env.ledger().timestamp();
+
+    // Set maturity to a future time (10000 seconds in the future)
+    let maturity_in_future = now.saturating_add(10000);
+
+    // Initialize escrow with maturity in the future
+    client.init(
+        &admin,
+        &String::from_str(&env, "BUG013C"),
+        &sme,
+        &target,
+        &800i64,
+        &maturity_in_future,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Fund to reach the target—this should create FundingCloseSnapshot with current timestamp
+    // which is < maturity, so no warning 4004 should be emitted.
+    client.fund(&investor, &target);
+
+    // Verify escrow transitioned to funded status
+    let escrow = client.get_escrow();
+    assert_eq!(
+        escrow.status, 1,
+        "Escrow should be funded after reaching target"
+    );
+
+    // Check the health metrics
+    let (warning_type, funded_ratio_bps, time_to_maturity_secs) = client.check_escrow_health();
+
+    // With 100% funding and maturity in future, no warning should be emitted (warning_type should be 0)
+    assert_eq!(
+        warning_type, 0,
+        "No warning should be emitted when snapshot is before maturity"
+    );
+    assert_eq!(
+        funded_ratio_bps, 10000,
+        "Funded ratio should be 10000 bps (100%)"
+    );
+    assert!(
+        time_to_maturity_secs > 0,
+        "Time to maturity should be positive (in the future)"
+    );
+}
+
+/// BUG-013: Test with zero maturity (no maturity constraint) — should not emit warning.
+/// When maturity is 0, there's no maturity date to validate against.
+#[test]
+fn test_funding_close_snapshot_no_maturity_constraint() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    let target = 100_000_000_000i128;
+
+    // Initialize escrow with maturity = 0 (no maturity constraint)
+    client.init(
+        &admin,
+        &String::from_str(&env, "BUG013D"),
+        &sme,
+        &target,
+        &800i64,
+        &0u64, // No maturity
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    // Fund to reach the target
+    client.fund(&investor, &target);
+
+    // Verify escrow transitioned to funded status
+    let escrow = client.get_escrow();
+    assert_eq!(
+        escrow.status, 1,
+        "Escrow should be funded after reaching target"
+    );
+
+    // Check the health metrics
+    let (warning_type, funded_ratio_bps, time_to_maturity_secs) = client.check_escrow_health();
+
+    // With maturity = 0 and 100% funding, no warning 4004 should be emitted
+    assert_eq!(
+        warning_type, 0,
+        "No warning should be emitted when maturity is 0 (no constraint)"
+    );
+    assert_eq!(
+        funded_ratio_bps, 10000,
+        "Funded ratio should be 10000 bps (100%)"
+    );
+    assert_eq!(
+        time_to_maturity_secs,
+        i64::MAX,
+        "Time to maturity should be i64::MAX when no maturity constraint"
+    );
+}
+
+// --- MinContributionFloor validation tests (CENTRALIZED SEMANTICS) ---
+
+/// Test 1: Zero amount rejection with no floor set (floor defaults to 0).
+/// Even though floor is absent (None), zero amounts must always be rejected.
+#[test]
+#[should_panic(expected = "FundingAmountNotPositive")]
+fn test_min_floor_zero_amount_no_floor_set() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    
+    client.init(
+        &admin,
+        &String::from_str(&env, "MINFLOOR_TEST_1"),
+        &sme,
+        &100_000_000_000i128,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None, // No min contribution floor (absent)
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    let investor = Address::generate(&env);
+    // Zero amount must be rejected, even with no floor set
+    client.fund(&investor, &0i128);
+}
+
+/// Test 2: Zero amount rejection with floor explicitly set.
+/// Zero amounts must always be rejected independently of floor value.
+#[test]
+#[should_panic(expected = "FundingAmountNotPositive")]
+fn test_min_floor_zero_amount_with_floor_set() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    
+    let floor = 1_000i128;
+    client.init(
+        &admin,
+        &String::from_str(&env, "MINFLOOR_TEST_2"),
+        &sme,
+        &100_000_000_000i128,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &Some(floor), // Min contribution floor explicitly set
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    let investor = Address::generate(&env);
+    // Zero amount must be rejected, even when checking floor
+    client.fund(&investor, &0i128);
+}
+
+/// Test 3: Amount below floor rejected with FundingBelowMinContribution.
+/// Amounts must always be >= floor (floor defaults to 0 when absent).
+#[test]
+#[should_panic(expected = "FundingBelowMinContribution")]
+fn test_min_floor_below_floor_rejected() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    
+    let floor = 5_000i128;
+    client.init(
+        &admin,
+        &String::from_str(&env, "MINFLOOR_TEST_3"),
+        &sme,
+        &100_000_000_000i128,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &Some(floor),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    let investor = Address::generate(&env);
+    // Amount below floor (but > 0) must be rejected with specific error
+    client.fund(&investor, &(floor - 1));
+}
+
+/// Test 4: Amount exactly at floor accepted.
+/// Amounts >= floor must be accepted (boundary condition).
+#[test]
+fn test_min_floor_exactly_at_floor_accepted() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    
+    let floor = 5_000i128;
+    client.init(
+        &admin,
+        &String::from_str(&env, "MINFLOOR_TEST_4"),
+        &sme,
+        &100_000_000_000i128,
+        &800i64,
+        &0u64,
+        &Address::generate(&env),
+        &None,
+        &Address::generate(&env),
+        &None,
+        &Some(floor),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    let investor = Address::generate(&env);
+    // Amount exactly at floor must be accepted
+    client.fund(&investor, &floor);
+    
+    // Verify the contribution was recorded
+    let escrow = client.get_escrow();
+    assert_eq!(escrow.funded_amount, floor);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// get_investor_position aggregation tests
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Helper: assert that `get_investor_position` aggregates exactly the values
+/// returned by the individual getters for the given investor.
+fn assert_position_matches_getters(
+    client: &LiquifactEscrowClient<'_>,
+    investor: &Address,
+) {
+    let position = client.get_investor_position(investor);
+    assert_eq!(
+        position.contribution,
+        client.get_contribution(investor),
+        "position.contribution must equal get_contribution"
+    );
+    assert_eq!(
+        position.yield_bps,
+        client.get_investor_yield_bps(investor),
+        "position.yield_bps must equal get_investor_yield_bps"
+    );
+    assert_eq!(
+        position.claim_not_before,
+        client.get_investor_claim_not_before(investor),
+        "position.claim_not_before must equal get_investor_claim_not_before"
+    );
+    assert_eq!(
+        position.refunded,
+        client.is_investor_refunded(investor),
+        "position.refunded must equal is_investor_refunded"
+    );
+    assert_eq!(
+        position.yield_claim_delegate,
+        client.get_yield_claim_delegate(investor),
+        "position.yield_claim_delegate must equal get_yield_claim_delegate"
+    );
+}
+
+/// Unfunded investor: all aggregated fields must be at their defaults.
+#[test]
+fn test_get_investor_position_unfunded_defaults() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    default_init(&client, &env, &admin, &sme);
+
+    let stranger = Address::generate(&env);
+    let position = client.get_investor_position(&stranger);
+
+    assert_eq!(position.contribution, 0i128);
+    assert_eq!(position.yield_bps, 0u32);
+    assert_eq!(position.claim_not_before, 0u64);
+    assert!(!position.refunded);
+    assert_eq!(position.yield_claim_delegate, None);
+
+    assert_position_matches_getters(&client, &stranger);
+}
+
+/// Funded investor: contribution, yield_bps and claim_not_before must be aggregated.
+#[test]
+fn test_get_investor_position_funded() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = deploy(&env);
+    let admin = Address::generate(&env);
+    let sme = Address::generate(&env);
+    let inv = Address::generate(&env);
+    let (tok, tre) = free_addresses(&env);
+
+    let mut tiers = SorobanVec::new(&env);
+    tiers.push_back(YieldTier {
+        min_lock_secs: 100,
+        yield_bps: 950,
+    });
+
+    client.init(
+        &admin,
+        &String::from_str(&env, "POS_FUNDED"),
+        &sme,
+        &10_000i128,
+        &800i64,
+        &0u64,
+        &tok,
+        &None,
+        &tre,
+        &Some(tiers),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    env.ledger().with_mut(|l| l.timestamp = 1_000_000u64);
+    client.fund_with_commitment(&inv, &3_000i128, &100u64);
+
+    let position = client.get_investor_position(&inv);
+    assert_eq!(position.contribution, 3_000i128);
+    assert_eq!(position.yield_bps, 950u32);
+    assert_eq!(position.claim_not_before, 1_000_100u64);
+    assert!(!position.refunded);
+    assert_eq!(position.yield_claim_delegate, None);
+
+    assert_position_matches_getters(&client, &inv);
+}
+
+/// Claimed investor: aggregation must still match the individual getters.
+#[test]
+fn test_get_investor_position_claimed() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = deploy(&env);
+    let admin = Address::generate(&env);
+    let sme = Address::generate(&env);
+    let inv = Address::generate(&env);
+    let (tok, tre) = free_addresses(&env);
+
+    client.init(
+        &admin,
+        &String::from_str(&env, "POS_CLAIMED"),
+        &sme,
+        &10_000i128,
+        &800i64,
+        &0u64,
+        &tok,
+        &None,
+        &tre,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    client.fund(&inv, &10_000i128);
+    client.settle();
+    client.claim_investor_payout(&inv);
+
+    assert_position_matches_getters(&client, &inv);
+}
+
+/// Refunded investor: the refunded flag must be reflected in the aggregation.
+#[test]
+fn test_get_investor_position_refunded() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    let (token, _) = init_with_token(&env, &client, &admin, &sme);
+    let contract_id = client.address.clone();
+    token.stellar.mint(&contract_id, &(TARGET / 2));
+    client.fund(&investor, &(TARGET / 2));
+    client.cancel_funding();
+    client.refund(&investor);
+
+    let position = client.get_investor_position(&investor);
+    assert!(position.refunded);
+    assert_eq!(position.contribution, 0i128);
+
+    assert_position_matches_getters(&client, &investor);
+}
+
+/// Delegated investor: the yield_claim_delegate must be aggregated.
+#[test]
+fn test_get_investor_position_delegated() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let investor = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    default_init(&client, &env, &admin, &sme);
+    client.fund(&investor, &(TARGET / 2));
+    client.set_yield_claim_delegate(&investor, &delegate);
+
+    let position = client.get_investor_position(&investor);
+    assert_eq!(position.yield_claim_delegate, Some(delegate.clone()));
+
+    assert_position_matches_getters(&client, &investor);
+}
+
+/// Lock-in active: claim_not_before in the future must be aggregated correctly.
+#[test]
+fn test_get_investor_position_lock_in_active() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = deploy(&env);
+    let admin = Address::generate(&env);
+    let sme = Address::generate(&env);
+    let inv = Address::generate(&env);
+    let (tok, tre) = free_addresses(&env);
+
+    client.init(
+        &admin,
+        &String::from_str(&env, "POS_LOCKIN"),
+        &sme,
+        &10_000i128,
+        &800i64,
+        &0u64,
+        &tok,
+        &None,
+        &tre,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+
+    env.ledger().with_mut(|l| l.timestamp = 5_000u64);
+    client.fund_with_commitment(&inv, &4_000i128, &1_000u64);
+
+    let position = client.get_investor_position(&inv);
+    assert_eq!(position.claim_not_before, 6_000u64);
+    assert!(position.claim_not_before > env.ledger().timestamp());
+
+    assert_position_matches_getters(&client, &inv);
 }
