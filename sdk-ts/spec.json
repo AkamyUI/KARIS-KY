@@ -514,7 +514,7 @@
     }
   },
   "constants": {
-    "SCHEMA_VERSION": { "value": 6, "type": "u32", "description": "Current on-chain storage schema version" },
+    "SCHEMA_VERSION": { "value": 8, "type": "u32", "description": "Current on-chain storage schema version" },
     "CONTRACT_INTERFACE_VERSION": { "value": 1, "type": "u32", "description": "Public entrypoint ABI surface version" },
     "MAX_INVOICE_ID_STRING_LEN": { "value": 32, "type": "u32", "description": "Max UTF-8 byte length for invoice_id string; must be 1..=32 ASCII characters from [A-Za-z0-9_]" },
     "MAX_ATTESTATION_APPEND_ENTRIES": { "value": 32, "type": "u32", "description": "Max attestation append log entries" },

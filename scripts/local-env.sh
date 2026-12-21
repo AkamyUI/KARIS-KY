@@ -80,7 +80,7 @@ error()   { echo -e "${RED}[ERR]${NC}  $*"; exit 1; }
 echo ""
 echo "═══════════════════════════════════════════════════════════════"
 echo "  karis-ky Escrow — Local Development Environment Setup"
-echo "  Schema v6  |  Interface v1"
+echo "  Schema v8  |  Interface v1"
 echo "═══════════════════════════════════════════════════════════════"
 echo ""
 

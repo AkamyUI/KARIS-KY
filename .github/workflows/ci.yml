@@ -386,9 +386,9 @@ jobs:
           python3 scripts/validate_build_metadata.py \
             --wasm target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm \
             --commit "$GITHUB_SHA" \
-            --schema-version "${SCHEMA_VERSION:-6}"
+            --schema-version "${SCHEMA_VERSION:-8}"
         env:
-          SCHEMA_VERSION: "6"
+          SCHEMA_VERSION: "8"
 
       # -----------------------------------------------------------------------
       # Schema version compatibility matrix validation
@@ -553,12 +553,12 @@ jobs:
           sv = spec['contract']['schema_version']
           iv = spec['contract']['interface_version']
           print(f'Spec schema_version={sv}, interface_version={iv}')
-          assert sv == ${SCHEMA_VERSION:-6}, f'spec schema_version {sv} != expected ${SCHEMA_VERSION:-6}'
+          assert sv == ${SCHEMA_VERSION:-8}, f'spec schema_version {sv} != expected ${SCHEMA_VERSION:-8}'
           assert iv == ${INTERFACE_VERSION:-1}, f'spec interface_version {iv} != expected ${INTERFACE_VERSION:-1}'
           print('Spec validation OK')
           "
         env:
-          SCHEMA_VERSION: "6"
+          SCHEMA_VERSION: "8"
           INTERFACE_VERSION: "1"
 
       - name: Validate SDK method and type coverage
