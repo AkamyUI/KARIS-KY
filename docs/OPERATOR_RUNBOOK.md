@@ -271,6 +271,25 @@ cargo llvm-cov \
 ls target/wasm32v1-none/release/karis-ky_escrow.wasm
 ```
 
+### Local WASM size attribution
+
+For CI-equivalent function-level attribution, install Twiggy and run the
+attribution script against a release WASM. Add `--baseline-wasm <path>` to
+compare symbols against another build; when a prior build is available, CI
+includes the largest growth and shrinkage symbols in the job summary if the
+size gate fails or the total binary changes by at least 1%.
+
+```bash
+cargo install twiggy --version 0.8.0 --locked
+cargo build --target wasm32v1-none --release -p karis_ky_escrow
+python3 scripts/wasm_size_attribution.py \
+  --wasm target/wasm32v1-none/release/karis_ky_escrow.wasm \
+  --out-dir /tmp/wasm-size-attribution
+```
+
+See the [dependency policy](escrow-dependency-policy.md#wasm-size-attribution)
+for the baseline-build and symbol-diff commands.
+
 ### Contract security checklist
 
 - [ ] `admin` is a multisig or governed contract (not an EOA alone).

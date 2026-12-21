@@ -309,6 +309,7 @@ jobs:
       # -----------------------------------------------------------------------
 
       - name: Check WASM size
+        id: wasm-size-check
         # Fails the build if the artifact exceeds 1 MB or grew >10% vs baseline.
         # On pushes to main, --record updates the baseline JSON and it is
         # committed back via the "Update WASM size baseline" step below.
@@ -335,6 +336,73 @@ jobs:
         with:
           name: wasm-size-report
           path: /tmp/wasm_size_report.md
+          retention-days: 90
+
+      - name: Install Twiggy
+        if: always()
+        run: cargo install twiggy --version 0.8.0 --locked
+
+      - name: Build comparison WASM
+        id: wasm-baseline
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "No previous commit is available for a WASM comparison."
+            exit 0
+          fi
+
+          CURRENT_WASM="target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm"
+          CURRENT_BACKUP="/tmp/karis_ky_escrow-current.wasm"
+          BASE_WASM="/tmp/karis_ky_escrow-baseline.wasm"
+          BASE_WORKTREE="/tmp/karis-ky-wasm-baseline"
+          cp "$CURRENT_WASM" "$CURRENT_BACKUP"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach "$BASE_WORKTREE" FETCH_HEAD
+          cleanup() {
+            cp "$CURRENT_BACKUP" "$CURRENT_WASM"
+            git worktree remove --force "$BASE_WORKTREE" || {
+              echo "WARNING: could not remove comparison worktree $BASE_WORKTREE" >&2
+            }
+          }
+          trap cleanup EXIT
+
+          (
+            cd "$BASE_WORKTREE"
+            REQUIRE_GIT_METADATA=1 \
+              CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
+              cargo build --target wasm32-unknown-unknown --release -p karis_ky_escrow
+          )
+          cp "$GITHUB_WORKSPACE/target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm" "$BASE_WASM"
+          echo "path=$BASE_WASM" >> "$GITHUB_OUTPUT"
+
+      - name: Generate WASM function attribution
+        if: always()
+        env:
+          BASELINE_WASM: ${{ steps.wasm-baseline.outputs.path }}
+          SIZE_GATE_OUTCOME: ${{ steps.wasm-size-check.outcome }}
+        run: |
+          args=(
+            --wasm target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm
+            --out-dir /tmp/wasm-size-attribution
+            --summary-path "$GITHUB_STEP_SUMMARY"
+          )
+          if [[ -n "$BASELINE_WASM" ]]; then
+            args+=(--baseline-wasm "$BASELINE_WASM")
+          fi
+          if [[ "$SIZE_GATE_OUTCOME" == "failure" ]]; then
+            args+=(--gate-failed)
+          fi
+          python3 scripts/wasm_size_attribution.py "${args[@]}"
+
+      - name: Upload WASM function attribution artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-size-attribution
+          path: /tmp/wasm-size-attribution/
+          if-no-files-found: warn
           retention-days: 90
 
       - name: Upload WASM artifact

@@ -42,6 +42,45 @@ For every dependency bump candidate:
 If behavior changes are detected, document them in the PR and propose explicit migration/redeploy
 guidance before merge.
 
+### WASM size attribution
+
+The CI release build attaches a `wasm-size-attribution` artifact containing Twiggy
+top-symbol, dominator, and binary-diff reports. On a WASM size-gate failure or a
+total size change of at least 1%, CI also adds the ten largest symbol increases
+and decreases to the job summary. The comparison binary is built from the PR
+base commit or the previous commit on `main`.
+
+To reproduce the attribution locally from the repository root:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install twiggy --version 0.8.0 --locked
+cargo build --target wasm32-unknown-unknown --release -p karis_ky_escrow
+python3 scripts/wasm_size_attribution.py \
+  --wasm target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm \
+  --out-dir /tmp/wasm-size-attribution
+```
+
+For symbol deltas, build the comparison revision in a separate worktree and
+pass its WASM path with `--baseline-wasm`:
+
+```bash
+git worktree add --detach /tmp/karis-wasm-baseline <base-commit>
+(cd /tmp/karis-wasm-baseline && \
+  cargo build --target wasm32-unknown-unknown --release -p karis_ky_escrow)
+python3 scripts/wasm_size_attribution.py \
+  --wasm target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm \
+  --baseline-wasm /tmp/karis-wasm-baseline/target/wasm32-unknown-unknown/release/karis_ky_escrow.wasm \
+  --out-dir /tmp/wasm-size-attribution \
+  --summary-path /tmp/wasm-size-summary.md
+git worktree remove /tmp/karis-wasm-baseline
+```
+
+The generated `report.md` and `current-dominators.txt` provide actionable
+function-level attribution; the summary tables use a 1% total-binary delta
+threshold by default. Pass `--gate-failed` to force those tables when
+reproducing a failed size gate.
+
 ## 4) Tracking upstream breaking host changes
 
 Maintainers should track Soroban host/runtime notes as first-class input for release risk:
