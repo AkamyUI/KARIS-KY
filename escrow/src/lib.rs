@@ -1,4 +1,6 @@
 #![cfg_attr(not(test), no_std)]
+// CI's escrow Clippy command promotes this warning to an error.
+#![warn(missing_docs)]
 //! karis-ky Escrow Contract
 //!
 //! Holds investor funds for an invoice until settlement.
@@ -26,6 +28,9 @@
 //! public item, update every `[`Item`]` reference in the same change. Prefer linking to real
 //! items (e.g. [`LiquifactEscrow::set_admin_roles`]) over free-form prose, and use plain code
 //! spans for anything that is not a Rust item (e.g. `docs/OPERATOR_RUNBOOK.md`).
+//!
+//! The escrow Clippy gate denies `missing_docs` warnings; deliberate legacy event exemptions are
+//! listed in `docs/escrow-missing-docs-exemptions.md`.
 //!
 //! ## SME collateral commitment metadata
 //!
@@ -302,6 +307,7 @@ impl PerInvestorStorageExt for Env {
 }
 
 pub mod external_calls;
+pub mod numeric;
 pub mod validation;
 mod types;
 
@@ -980,14 +986,19 @@ pub enum DataKey {
 /// Trace verbosity levels (higher = more detailed).
 #[cfg(feature = "trace-mode")]
 pub const TRACE_LEVEL_OFF: u32 = 0;
+/// Trace verbosity for error messages.
 #[cfg(feature = "trace-mode")]
 pub const TRACE_LEVEL_ERROR: u32 = 1;
+/// Trace verbosity for warnings.
 #[cfg(feature = "trace-mode")]
 pub const TRACE_LEVEL_WARN: u32 = 2;
+/// Trace verbosity for informational messages.
 #[cfg(feature = "trace-mode")]
 pub const TRACE_LEVEL_INFO: u32 = 3;
+/// Trace verbosity for debug messages.
 #[cfg(feature = "trace-mode")]
 pub const TRACE_LEVEL_DEBUG: u32 = 4;
+/// Trace verbosity for all trace messages.
 #[cfg(feature = "trace-mode")]
 pub const TRACE_LEVEL_TRACE: u32 = 5;
 
@@ -1003,11 +1014,16 @@ pub const MAX_TRACE_BUFFER_ENTRIES: u32 = 256;
 #[contractevent]
 pub struct TraceEvent {
     #[topic]
+    /// Trace level for this event.
     pub level: u32,
     #[topic]
+    /// Operation identifier.
     pub operation: Symbol,
+    /// Name of the storage key involved, when applicable.
     pub key_name: Symbol,
+    /// Ledger timestamp when the event was emitted.
     pub timestamp: u64,
+    /// Diagnostic message without raw stored values.
     pub message: String,
 }
 
@@ -1016,8 +1032,11 @@ pub struct TraceEvent {
 #[contractevent]
 pub struct TraceConfigured {
     #[topic]
+    /// Event name.
     pub name: Symbol,
+    /// New trace verbosity level.
     pub level: u32,
+    /// Ledger timestamp when the configuration changed.
     pub timestamp: u64,
 }
 
@@ -1026,13 +1045,16 @@ pub struct TraceConfigured {
 #[contractevent]
 pub struct TraceBufferCleared {
     #[topic]
+    /// Event name.
     pub name: Symbol,
+    /// Ledger timestamp when the buffer was cleared.
     pub timestamp: u64,
 }
 
 // --- Data types ---
 
 #[contract]
+/// Soroban entry point for the invoice escrow contract.
 pub struct LiquifactEscrow;
 
 /// Validates and converts a workspace-provided invoice identifier string into a Soroban [`Symbol`].
@@ -1050,6 +1072,7 @@ pub struct LiquifactEscrow;
 #[contractevent]
 pub struct CollateralRecordedEvt {
     #[topic]
+    /// Event name.
     pub name: Symbol,
     /// Invoice whose SME-reported metadata was updated.
     pub invoice_id: Symbol,
@@ -1059,6 +1082,7 @@ pub struct CollateralRecordedEvt {
     pub prior_amount: i128,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct SmeWithdrew {
     #[topic]
@@ -1069,6 +1093,7 @@ pub struct SmeWithdrew {
     pub recipient: Address,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct InvestorPayoutClaimed {
     #[topic]
@@ -1082,6 +1107,7 @@ pub struct InvestorPayoutClaimed {
 /// Emitted when a batch of investor claims completes successfully.
 /// Carries the count of claims processed so indexers can reconcile
 /// against individual [`InvestorPayoutClaimed`] events emitted per investor.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct BatchInvestorPayoutsClaimed {
     #[topic]
@@ -1094,6 +1120,7 @@ pub struct BatchInvestorPayoutsClaimed {
 
 /// Emitted when automatic yield distribution snapshot is computed at settlement time.
 /// Signals that all investors' yields have been pre-calculated and stored for batch claims.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldDistSnapshotCreated {
     #[topic]
@@ -1110,6 +1137,7 @@ pub struct YieldDistSnapshotCreated {
 
 /// Emitted when an investor's auto-distributed yield is claimed.
 /// Indicates that the investor used the pre-computed yield amount from the snapshot.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct AutoDistributedYieldClaimed {
     #[topic]
@@ -1123,6 +1151,7 @@ pub struct AutoDistributedYieldClaimed {
 }
 
 /// Emitted when automatic yield distribution is enabled for an escrow.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldAutoDistributionEnabled {
     #[topic]
@@ -1134,6 +1163,7 @@ pub struct YieldAutoDistributionEnabled {
 }
 
 /// Emitted when automatic yield distribution is disabled for an escrow.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldAutoDistributionDisabled {
     #[topic]
@@ -1145,6 +1175,7 @@ pub struct YieldAutoDistributionDisabled {
 
 /// Emitted by [`LiquifactEscrow::revalidate_token_cache`] after refreshing
 /// [`DataKey::TokenMetadataCache`] with fresh decimals from the token contract.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct TokenCacheRevalidated {
     #[topic]
@@ -1157,6 +1188,7 @@ pub struct TokenCacheRevalidated {
 
 /// Emitted by [`LiquifactEscrow::notify_settlement`] after successfully invoking the
 /// configured [`DataKey::SettlementNotifierContract`].
+#[allow(missing_docs)]
 #[contractevent]
 pub struct SettlementNotifierInvoked {
     #[topic]
@@ -1171,6 +1203,7 @@ pub struct SettlementNotifierInvoked {
 
 /// Emitted when a funding-close Merkle root is computed and bound to
 /// [`DataKey::FundingCloseMerkleRoot`] (on full or partial funding close).
+#[allow(missing_docs)]
 #[contractevent]
 pub struct FundingCloseMerkleRootBound {
     #[topic]
@@ -1182,6 +1215,7 @@ pub struct FundingCloseMerkleRootBound {
 
 /// Emitted by [`LiquifactEscrow::detect_state_inconsistencies`] when at least one flag in the
 /// returned [`StateInconsistencyReport`] is `true`.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct StateInconsistenciesDetected {
     #[topic]
@@ -1191,6 +1225,7 @@ pub struct StateInconsistenciesDetected {
     pub report: StateInconsistencyReport,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldSlippageWarning {
     #[topic]
@@ -1209,6 +1244,7 @@ pub struct YieldSlippageWarning {
     pub deviation_bps: i64,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct FundingCancelled {
     #[topic]
@@ -1218,6 +1254,7 @@ pub struct FundingCancelled {
     pub funded_amount: i128,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct InvestorRefundedEvt {
     #[topic]
@@ -1229,6 +1266,7 @@ pub struct InvestorRefundedEvt {
     pub amount: i128,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct TreasuryDustSwept {
     #[topic]
@@ -1238,6 +1276,7 @@ pub struct TreasuryDustSwept {
     pub amount: i128,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct AssetCustodyVerified {
     #[topic]
@@ -1248,6 +1287,7 @@ pub struct AssetCustodyVerified {
     pub discrepancy: i128,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct PrimaryAttestationBound {
     #[topic]
@@ -1256,6 +1296,7 @@ pub struct PrimaryAttestationBound {
     pub digest: BytesN<32>,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct AttestationBoundEvt {
     #[topic]
@@ -1264,6 +1305,7 @@ pub struct AttestationBoundEvt {
     pub ledger_timestamp: u64,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct AttestationDigestAppended {
     #[topic]
@@ -1273,6 +1315,7 @@ pub struct AttestationDigestAppended {
     pub digest: BytesN<32>,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct AttestationDigestRevoked {
     #[topic]
@@ -1281,6 +1324,7 @@ pub struct AttestationDigestRevoked {
     pub index: u32,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct AllowlistEnabledChanged {
     #[topic]
@@ -1290,6 +1334,7 @@ pub struct AllowlistEnabledChanged {
     pub active: u32,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct InvestorAllowlistChanged {
     #[topic]
@@ -1302,6 +1347,7 @@ pub struct InvestorAllowlistChanged {
 
 /// Emitted when a compliance report is generated via
 /// [`LiquifactEscrow::generate_compliance_report`].
+#[allow(missing_docs)]
 #[contractevent]
 pub struct ComplianceReportGenerated {
     #[topic]
@@ -1312,6 +1358,7 @@ pub struct ComplianceReportGenerated {
 }
 
 /// Emitted when a protocol fee is collected from yield and transferred to treasury.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct ProtocolFeeCollected {
     #[topic]
@@ -1421,6 +1468,7 @@ pub struct MultisigPolicy {
 }
 
 /// Emitted when an investor elects to reinvest their yield.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldReinvestmentElected {
     #[topic]
@@ -1434,6 +1482,7 @@ pub struct YieldReinvestmentElected {
 }
 
 /// Emitted when yield is automatically reinvested as principal.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldReinvested {
     #[topic]
@@ -1450,6 +1499,7 @@ pub struct YieldReinvested {
 
 /// Emitted when funding is paused, either automatically due to a velocity breach
 /// or manually by the admin.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct FundingPausedEvent {
     #[topic]
@@ -1465,6 +1515,7 @@ pub struct FundingPausedEvent {
 }
 
 /// Emitted when funding is resumed by admin after a pause.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct FundingResumedEvent {
     #[topic]
@@ -1478,6 +1529,7 @@ pub struct FundingResumedEvent {
 /// Emitted when a yield-bearing token is configured at init.
 /// Indexers use this to track yield-wrapped escrows and reconcile
 /// base-token → yield-token wrapping events.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldTokenBound {
     #[topic]
@@ -1492,6 +1544,7 @@ pub struct YieldTokenBound {
 
 /// Emitted during settlement when yield token is unwrapped back to base token.
 /// Carries the invoice id, yield token, and the yield earned during the funding period.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldUnwrapped {
     #[topic]
@@ -1510,6 +1563,7 @@ pub struct YieldUnwrapped {
 
 /// Emitted when settlement verifies an invoice payment via an external oracle.
 /// Carries the oracle contract id and the verification result.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct OracleSettlementVerified {
     #[topic]
@@ -1526,6 +1580,7 @@ pub struct OracleSettlementVerified {
 
 /// Emitted during settlement when an NFT is minted representing the settled invoice.
 /// The NFT can be used as collateral or proof of settlement by the SME.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct SettlementNftMinted {
     #[topic]
@@ -1607,6 +1662,7 @@ impl ErrorDiagnostic {
 /// Wraps an [`ErrorDiagnostic`] for publication, emitted by entrypoints that fail with a
 /// diagnosable [`EscrowError`] to give SDKs and integrators a human-readable explanation
 /// alongside the raw error code.
+#[allow(missing_docs)]
 #[contractevent]
 pub struct ErrorDiagnosticEmitted {
     #[topic]
@@ -1708,6 +1764,7 @@ pub struct EscrowPaused {
     pub paused: u32,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct EscrowHealthWarning {
     #[topic]
@@ -1729,6 +1786,7 @@ pub struct EscrowHealthWarning {
     pub recorded_at_ledger_timestamp: u64,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldClaimDelegationSet {
     #[topic]
@@ -1739,6 +1797,7 @@ pub struct YieldClaimDelegationSet {
     pub delegate: Address,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct YieldClaimDelegationRevoked {
     #[topic]
@@ -1747,6 +1806,7 @@ pub struct YieldClaimDelegationRevoked {
     pub investor: Address,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct ContractUpgraded {
     #[topic]
@@ -1758,6 +1818,7 @@ pub struct ContractUpgraded {
     pub admin: Address,
 }
 
+#[allow(missing_docs)]
 #[contractevent]
 pub struct EscrowCloned {
     #[topic]
@@ -1781,6 +1842,7 @@ pub struct EscrowCloned {
 }
 
 #[contract]
+/// Soroban contract type used by the exported escrow entrypoints.
 pub struct LiquifactEscrow;
 
 /// Validates and converts a workspace-provided invoice identifier string into a Soroban [`Symbol`].
@@ -2040,20 +2102,13 @@ impl LiquifactEscrow {
         else {
             return (base_yield, 0);
         };
-        if tiers.is_empty() {
-            return (base_yield, 0);
-        }
-        let mut best = base_yield;
-        let mut best_lock = 0u64;
-        let n = tiers.len();
-        for i in 0..n {
-            let t = tiers.get(i).unwrap();
-            if committed_lock_secs >= t.min_lock_secs && t.yield_bps > best {
-                best = t.yield_bps;
-                best_lock = t.min_lock_secs;
-            }
-        }
-        (best, best_lock)
+        numeric::select_yield_tier(
+            base_yield,
+            committed_lock_secs,
+            tiers
+                .iter()
+                .map(|tier| (tier.min_lock_secs as u64, tier.yield_bps)),
+        )
     }
 
     /// Initialize escrow. `funding_target` defaults to `amount`.
@@ -2688,6 +2743,7 @@ impl LiquifactEscrow {
         false
     }
 
+    /// Returns the complete escrow state, or fails if the contract is uninitialized.
     pub fn get_escrow(env: Env) -> InvoiceEscrow {
         env.storage()
             .instance()
@@ -2811,6 +2867,7 @@ impl LiquifactEscrow {
         escrow
     }
 
+    /// Returns the stored schema version, or zero when no version has been initialized.
     pub fn get_version(env: Env) -> u32 {
         env.storage().instance().get(&DataKey::Version).unwrap_or(0)
     }
@@ -3299,6 +3356,7 @@ impl LiquifactEscrow {
         .publish(&env);
     }
 
+    /// Returns the primary attestation hash, if one has been bound.
     pub fn get_primary_attestation_hash(env: Env) -> Option<BytesN<32>> {
         env.storage()
             .instance()
@@ -3394,6 +3452,7 @@ impl LiquifactEscrow {
         .publish(&env);
     }
 
+    /// Returns the bounded append-only attestation digest log.
     pub fn get_attestation_append_log(env: Env) -> Vec<BytesN<32>> {
         // Backward compat: if the old Vec-based key exists, return it (existing escrows).
         // New deployments use individual AttestationLogEntry keys gated by AttestationAppendLogCount.
@@ -3795,6 +3854,7 @@ impl LiquifactEscrow {
         report
     }
 
+    /// Revokes an existing attestation digest by index.
     pub fn revoke_attestation_digest(env: Env, index: u32) {
         Self::ensure_legal_hold_inactive(&env);
         let escrow = Self::get_escrow(env.clone());
@@ -3835,6 +3895,7 @@ impl LiquifactEscrow {
         .publish(&env);
     }
 
+    /// Returns whether the attestation digest at `index` has been revoked.
     pub fn is_attestation_revoked(env: Env, index: u32) -> bool {
         env.storage()
             .instance()
@@ -3842,6 +3903,7 @@ impl LiquifactEscrow {
             .unwrap_or(false)
     }
 
+    /// Returns whether `investor` has already claimed a payout.
     pub fn is_investor_claimed(env: Env, investor: Address) -> bool {
         Self::get_persistent_investor_claimed(&env, investor)
     }
@@ -4324,6 +4386,7 @@ impl LiquifactEscrow {
         .publish(&env);
     }
 
+    /// Returns whether investor allowlist enforcement is enabled.
     pub fn is_allowlist_active(env: Env) -> bool {
         env.storage()
             .instance()
@@ -4441,6 +4504,7 @@ impl LiquifactEscrow {
         }
     }
 
+    /// Returns whether `investor` is currently allowlisted.
     pub fn is_investor_allowlisted(env: Env, investor: Address) -> bool {
         Self::get_persistent_investor_allowlisted(&env, investor)
     }
@@ -4531,6 +4595,7 @@ impl LiquifactEscrow {
         Self::set_legal_hold(env, true, reason);
     }
 
+    /// Updates the funding target while the escrow remains open.
     pub fn update_funding_target(env: Env, new_target: i128) -> InvoiceEscrow {
         ensure(
             &env,
@@ -5754,6 +5819,7 @@ impl LiquifactEscrow {
         .publish(&env);
     }
 
+    /// Settles all or part of the funded escrow and records the settlement state.
     pub fn settle(env: Env, partial_amount: Option<i128>) -> InvoiceEscrow {
         ensure(
             &env,
@@ -5867,17 +5933,13 @@ impl LiquifactEscrow {
                     .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow));
 
                 if gross_coupon > 0 {
-                    // fee_amount = gross_coupon * fee_percentage / 10_000 (floor)
-                    let fee_amount = gross_coupon
-                        .checked_mul(fee_percentage as i128)
-                        .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
-                        .checked_div(10_000)
-                        .unwrap_or_else(|| {
-                            fail(&env, EscrowError::ComputePayoutArithmeticOverflow)
-                        });
+                    let (fee_amount, net_coupon) =
+                        numeric::apply_protocol_fee(gross_coupon, fee_percentage)
+                            .unwrap_or_else(|| {
+                                fail(&env, EscrowError::ComputePayoutArithmeticOverflow)
+                            });
 
                     if fee_amount > 0 {
-                        let net_coupon = gross_coupon.saturating_sub(fee_amount);
                         let treasury = Self::treasury_or_fail(&env);
                         let token_addr = Self::funding_token_or_fail(&env);
                         let this = env.current_contract_address();
@@ -5938,20 +6000,11 @@ impl LiquifactEscrow {
                             fail(&env, EscrowError::ComputePayoutArithmeticOverflow)
                         });
 
-                    let net_coupon = if fee_percentage > 0 && gross_coupon > 0 {
-                        let fee_amount = gross_coupon
-                            .checked_mul(fee_percentage as i128)
-                            .unwrap_or_else(|| {
-                                fail(&env, EscrowError::ComputePayoutArithmeticOverflow)
-                            })
-                            .checked_div(10_000)
+                    let (_, net_coupon) =
+                        numeric::apply_protocol_fee(gross_coupon, fee_percentage)
                             .unwrap_or_else(|| {
                                 fail(&env, EscrowError::ComputePayoutArithmeticOverflow)
                             });
-                        gross_coupon.saturating_sub(fee_amount)
-                    } else {
-                        gross_coupon
-                    };
 
                     let settle_pool =
                         new_settled_amount
@@ -6168,6 +6221,7 @@ impl LiquifactEscrow {
     /// - [`EscrowError::WithdrawalNotFunded`] — escrow not in funded state.
     /// - [`EscrowError::InsufficientContractBalance`] — contract holds less than `funded_amount`.
 
+    /// Transfers settled funds to the SME after the escrow is funded.
     pub fn withdraw(env: Env, caller: Address) -> InvoiceEscrow {
         ensure(
             &env,
@@ -7045,53 +7099,19 @@ impl LiquifactEscrow {
             Self::get_persistent_investor_effective_yield(&env, investor.clone())
                 .unwrap_or(escrow.yield_bps);
 
-        // coupon = total_principal × effective_yield_bps / 10_000  (floor)
-        // Guard: if yield is zero the coupon is 0 and the settle pool equals total_principal;
-        // skip the multiply/divide to avoid any potential platform-specific edge case and to
-        // make the zero-yield path explicit and auditable.
-        let coupon = if effective_yield_bps == 0 {
-            0i128
-        } else {
-            total_principal
-                .checked_mul(effective_yield_bps as i128)
-                .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
-                .checked_div(10_000)
-                .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
-        };
-
-        // Deduct protocol fee from the coupon: fee = gross_coupon * fee_pct / 10_000
         let fee_percentage: i64 = env
             .storage()
             .instance()
             .get(&DataKey::FeePercentage)
             .unwrap_or(0);
-        let net_coupon = if fee_percentage > 0 && coupon > 0 {
-            let fee_amount = coupon
-                .checked_mul(fee_percentage as i128)
-                .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
-                .checked_div(10_000)
-                .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow));
-            coupon.saturating_sub(fee_amount)
-        } else {
-            coupon
-        };
-
-        let settle_pool = settled_amount
-            .checked_add(net_coupon)
-            .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow));
-
-        // Guard: if settle_pool is zero (impossible in practice given total_principal > 0, but
-        // defensively checked so checked_div never receives a zero divisor from this path).
-        if settle_pool <= 0 {
-            return 0;
-        }
-
-        // gross_payout = contribution × settle_pool / total_principal  (floor)
-        contribution
-            .checked_mul(settle_pool)
-            .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
-            .checked_div(total_principal)
-            .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
+        numeric::compute_pro_rata_payout(
+            contribution,
+            total_principal,
+            settled_amount,
+            effective_yield_bps,
+            fee_percentage,
+        )
+        .unwrap_or_else(|| fail(&env, EscrowError::ComputePayoutArithmeticOverflow))
     }
 
     /// Verify a Merkle proof that `investor` contributed `contribution` at funding close.
@@ -7241,7 +7261,8 @@ impl LiquifactEscrow {
         let expected_yield_bps = escrow.yield_bps;
 
         // Compute deviation (absolute difference in basis points)
-        let deviation_bps = (actual_yield_bps - expected_yield_bps).abs();
+        let deviation_bps = numeric::yield_slippage_deviation(expected_yield_bps, actual_yield_bps)
+            .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow));
 
         // Emit warning if deviation exceeds threshold
         if deviation_bps > threshold_bps {
@@ -7258,6 +7279,7 @@ impl LiquifactEscrow {
         }
     }
 
+    /// Updates the maturity timestamp while the escrow is still open.
     pub fn update_maturity(env: Env, new_maturity: u64) -> InvoiceEscrow {
         ensure(
             &env,

@@ -2,11 +2,18 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
-  # Nightly fuzzing run (see FUZZING_GUIDE.md). Runs the fuzz targets for a
-  # bounded duration so crashes surface as CI failures without always-on fuzzing.
+    branches: [main, "release/**"]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      run_slow_tests:
+        description: Run the slow Rust test tier for this branch
+        required: false
+        type: boolean
+        default: false
+  # Nightly slow-test and bounded fuzzing runs.
   schedule:
     - cron: '0 3 * * *'
 
@@ -61,6 +68,195 @@ jobs:
       - name: Test escrow backup tooling
         run: python -m pytest backend/tests
 
+  test-fast:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Cache cargo registry and build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@671164c891d3e20f5b8ece04798d0154d1262d65 # cargo-llvm-cov
+
+      - name: Test coverage gate
+        run: python3 scripts/test_coverage_gate.py
+
+      - name: Fetch latest successful main coverage and duration baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p coverage-baseline
+          run_ids="$(gh run list \
+            --workflow ci.yml \
+            --branch main \
+            --event push \
+            --status success \
+            --limit 20 \
+            --json databaseId \
+            --jq '.[].databaseId')"
+          while IFS= read -r run_id; do
+            [ -n "$run_id" ] || continue
+            if gh run download "$run_id" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name coverage-report-fast \
+              --dir coverage-baseline >/dev/null 2>&1; then
+              if gh run download "$run_id" \
+                --repo "$GITHUB_REPOSITORY" \
+                --name fast-test-duration \
+                --dir fast-duration-baseline >/dev/null 2>&1; then
+                echo "Using coverage and duration baselines from run $run_id"
+              else
+                echo "Coverage baseline found; duration baseline unavailable for run $run_id"
+              fi
+              exit 0
+            fi
+          done <<< "$run_ids"
+          echo "No successful main coverage artifact found; coverage and duration trends will be n/a"
+
+      - name: Start PR-fast timer
+        run: echo "FAST_TEST_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Run PR-fast tests and generate coverage
+        id: fast-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          COVERAGE_IGNORE_REGEX="$(python3 -c 'import json; print(json.load(open("scripts/coverage_thresholds.json"))["llvm_ignore_filename_regex"])')"
+          bash scripts/run-test-tier.sh fast --coverage \
+            --html \
+            --output-dir coverage-html \
+            --ignore-filename-regex "$COVERAGE_IGNORE_REGEX"
+          cargo llvm-cov report \
+            --json \
+            --output-path cov.json \
+            --ignore-filename-regex "$COVERAGE_IGNORE_REGEX"
+          baseline_args=()
+          if [ -f coverage-baseline/cov.json ]; then
+            cp coverage-baseline/cov.json cov-main.json
+            baseline_args=(--baseline coverage-baseline/cov.json)
+          fi
+          python3 scripts/check_coverage.py \
+            --coverage cov.json \
+            --policy scripts/coverage_thresholds.json \
+            "${baseline_args[@]}" \
+            --output coverage-summary.md
+
+      - name: Record fast-tier duration and coverage summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -z "${FAST_TEST_STARTED_AT:-}" ]; then
+            echo "Fast-tier timer did not start; see earlier job errors." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          duration_seconds="$(( $(date +%s) - FAST_TEST_STARTED_AT ))"
+          FAST_DURATION_SECONDS="$duration_seconds" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          duration = int(os.environ["FAST_DURATION_SECONDS"])
+          baseline_path = Path("fast-duration-baseline/fast-test-duration.json")
+          baseline = (
+              json.loads(baseline_path.read_text(encoding="utf-8"))
+              if baseline_path.is_file()
+              else None
+          )
+          previous = baseline.get("duration_seconds") if baseline else None
+          Path("fast-test-duration.json").write_text(
+              json.dumps({"duration_seconds": duration}) + "\n",
+              encoding="utf-8",
+          )
+          minutes, seconds = divmod(duration, 60)
+          if previous is None:
+              trend = "n/a"
+          else:
+              delta = duration - int(previous)
+              trend = f"{delta:+d}s vs last successful main fast run"
+          summary = [
+              "## PR-fast test duration",
+              "",
+              f"Duration: **{minutes}m {seconds}s**; budget: **15m** "
+              f"(hard job timeout: 25m); trend: **{trend}**.",
+              "",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write("\n".join(summary))
+          if duration > 15 * 60:
+              print(f"::error::PR-fast tier exceeded its 15-minute budget ({duration}s)")
+          PY
+          if [ ! -f coverage-summary.md ]; then
+            printf '## Coverage policy\n\nFast-tier coverage generation or enforcement did not complete; inspect the test-fast job logs.\n' > coverage-summary.md
+          fi
+          cat coverage-summary.md >> "$GITHUB_STEP_SUMMARY"
+          printf '\n[Download HTML and JSON reports](https://github.com/%s/actions/runs/%s/artifacts)\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$duration_seconds" -gt 900 ]; then
+            exit 1
+          fi
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e5a91461b3d7375de4f0e2d3431f2c1718 # v7.0.2
+        with:
+          name: coverage-report-fast
+          path: |
+            cov.json
+            cov-main.json
+            coverage-html/
+            coverage-summary.md
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload fast-tier duration
+        if: always()
+        uses: actions/upload-artifact@cf430e5a91461b3d7375de4f0e2d3431f2c1718 # v7.0.2
+        with:
+          name: fast-test-duration
+          path: fast-test-duration.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  test-slow:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) ||
+      (github.event_name == 'pull_request' &&
+        (startsWith(github.base_ref, 'release/') ||
+         contains(github.event.pull_request.labels.*.name, 'run-slow-tests'))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_slow_tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Run slow Rust test tier
+        run: bash scripts/run-test-tier.sh slow
+
   fmt-build-test:
     runs-on: ubuntu-latest
     permissions:
@@ -110,6 +306,9 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D rustdoc::broken_intra_doc_links"
 
+      - name: Test escrow rustdoc examples
+        run: cargo test -p karis_ky_escrow --doc
+
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
 
@@ -134,16 +333,10 @@ jobs:
         # examples/README.md (see "basic_workflow").
         run: cargo run --example basic_workflow
 
-      - name: Run tests
-        run: cargo test
-
-      - name: Run staged simulation benchmark
-        run: |
-          PERF_CSV_OUTPUT=target/perf/simulation-benchmark.csv \
-            cargo test -p karis_ky_escrow --test simulation simulation_load_benchmark -- --ignored --exact --nocapture
-
-      - name: Render simulation benchmark summary
-        if: always()
+      - name: Validate pre-flight checklist references
+        # Ensures scripts/pre-flight-checklist.sh stays current: every file it
+        # references must exist and every `stellar contract invoke` method it
+        # calls must be a public entrypoint in escrow/src/lib.rs.
         run: |
           python3 scripts/render_simulation_benchmark.py \
             target/perf/simulation-benchmark.csv \
@@ -157,86 +350,6 @@ jobs:
           path: target/perf/simulation-benchmark.csv
           if-no-files-found: warn
           retention-days: 90
-
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@671164c891d3e20f5b8ece04798d0154d1262d65 # cargo-llvm-cov
-
-      # -----------------------------------------------------------------------
-      # Coverage summary
-      # -----------------------------------------------------------------------
-      #
-      # Appends a concise markdown summary of test counts and line coverage
-      # (plus the delta vs main) to the GitHub Actions job summary so reviewers
-      # get a quick signal. The project target is >=95% line coverage as stated
-      # in START_HERE.txt; this step reports against that threshold but does
-      # not fail CI on a coverage drop (that is a separate policy decision).
-
-      - name: Coverage summary
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-
-          # Collect coverage for the whole workspace as JSON.
-          cargo llvm-cov --workspace --json --output-path cov.json
-
-          # Fetch main's baseline coverage summary if available.
-          if [ -f cov-main.json ]; then
-            echo "Using cached main baseline cov-main.json"
-          else
-            echo "No main baseline available; delta will be reported as n/a"
-          fi
-
-          python3 - <<'PY'
-          import json
-          import os
-
-          THRESHOLD = 95.0
-
-          def load(path):
-              if not os.path.exists(path):
-                  return None
-              with open(path) as f:
-                  return json.load(f)
-
-          def summarize(data):
-              if data is None:
-                  return None
-              totals = data.get("data", [{}])[0].get("totals", {})
-              lines = totals.get("lines", {})
-              count = lines.get("count", 0)
-              covered = lines.get("covered", 0)
-              pct = lines.get("percent", 0.0)
-              return {"count": count, "covered": covered, "percent": pct}
-
-          current = summarize(load("cov.json"))
-          baseline = summarize(load("cov-main.json"))
-
-          lines = []
-          lines.append("## Coverage summary")
-          lines.append("")
-          lines.append(f"Target: **>={THRESHOLD:.0f}%** line coverage (see START_HERE.txt).")
-          lines.append("")
-          lines.append("| Metric | Value |")
-          lines.append("| --- | --- |")
-          if current is None:
-              lines.append("| Line coverage | n/a |")
-              lines.append("| Lines covered | n/a |")
-          else:
-              lines.append(f"| Line coverage | {current['percent']:.2f}% |")
-              lines.append(f"| Lines covered | {current['covered']}/{current['count']} |")
-              status = "PASS" if current["percent"] >= THRESHOLD else "BELOW TARGET"
-              lines.append(f"| Threshold status | {status} |")
-          if baseline is None:
-              lines.append("| Coverage delta vs main | n/a |")
-          else:
-              delta = current["percent"] - baseline["percent"] if current else 0.0
-              sign = "+" if delta >= 0 else ""
-              lines.append(f"| Coverage delta vs main | {sign}{delta:.2f}% |")
-          lines.append("")
-
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("\n".join(lines) + "\n")
-          PY
 
       - name: Add WASM target
         run: rustup target add wasm32-unknown-unknown

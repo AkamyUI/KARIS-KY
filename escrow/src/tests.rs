@@ -73,6 +73,7 @@ mod secure_rng;
 mod settlement;
 mod settle_gas_benchmark;
 mod sharding_aggregate_benchmark;
+mod storage_key_cost_benchmark;
 mod tier_base_yield;
 mod tokenomics;
 mod upgrade_compat;
@@ -154,6 +155,20 @@ pub fn default_init(client: &LiquifactEscrowClient<'_>, env: &Env, admin: &Addre
         &token,
         &None,
         &treasury,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+}
 
 /// Test: Verify that all EscrowError variants have unique discriminant codes.
 ///
