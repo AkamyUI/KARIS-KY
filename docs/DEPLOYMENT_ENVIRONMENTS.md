@@ -293,3 +293,21 @@ resolved environment and the effective (non-secret) values at `INFO` level.
 - [`docs/adr/ADR-009`](adr/ADR-009-per-investor-persistent-storage.md) — v5 → v6 redeploy pattern (Option B above)
 - [`docs/adr/ADR-008`](adr/ADR-008-backup-restore-rejection.md) — why on-chain restore is rejected
 - [Stellar Soroban CLI docs](https://developers.stellar.org/docs/tools/soroban-cli/stellar-cli) — CLI reference
+
+---
+
+## Backend HTTP lifecycle
+
+The Python backend uses bounded threaded request handling. Operators should
+configure `KARIS_HTTP_WORKERS` and `KARIS_HTTP_QUEUE_DEPTH` for the process
+capacity rather than relying on the socket backlog. `KARIS_REQUEST_DEADLINE_SECONDS`
+sets the default deadline for RPC calls; RPC implementations used for ingestion
+should be atomic or cancellable so that a timed-out request cannot commit a
+partial ingestion state.
+
+`/api/health` is the liveness endpoint. `/api/ready` (also `/api/readiness`) is
+readiness and returns 503 while the process is draining. Orchestrators should
+stop routing traffic when readiness fails and should allow in-flight requests
+to drain on SIGTERM. The process persists its cursor store after request threads
+have drained. Configure the store location with `KARIS_CURSOR_STORE` and CORS
+origins with `KARIS_CORS_ALLOWED_ORIGINS` (comma-separated, or `*`).
