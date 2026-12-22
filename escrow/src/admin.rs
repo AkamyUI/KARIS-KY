@@ -891,6 +891,16 @@ impl LiquifactEscrow {
             .instance()
             .get(&DataKey::UniqueFunderCount)
             .unwrap_or(0);
+        let refunded_investor_count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RefundedInvestorCount)
+            .unwrap_or(0);
+        let funding_cancelled: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::FundingCancelled)
+            .unwrap_or(false);
         let ledger_timestamp = env.ledger().timestamp();
 
         // Check each invariant.
@@ -916,7 +926,11 @@ impl LiquifactEscrow {
 
             invalid_funding_amounts: escrow.funding_target <= 0 || escrow.amount <= 0,
 
-            invalid_status_value: escrow.status > 4,
+            invalid_status_value: escrow.status > 5,
+
+            refund_without_cancellation: refunded_investor_count > 0
+                && escrow.status != 4
+                && !funding_cancelled,
         };
 
         // Emit event if any inconsistency is detected.
@@ -929,7 +943,8 @@ impl LiquifactEscrow {
             || report.snapshot_missing_post_funded
             || report.settled_before_maturity_lock
             || report.invalid_funding_amounts
-            || report.invalid_status_value;
+            || report.invalid_status_value
+            || report.refund_without_cancellation;
 
         if has_inconsistency {
             StateInconsistenciesDetected {
@@ -1441,8 +1456,10 @@ impl LiquifactEscrow {
 
     /// Return an investor's recorded principal when the escrow is **cancelled** (status 4).
     ///
-    /// Requires `investor` auth. Zeroes [`DataKey::InvestorContribution`] after transfer so a
-    /// second call fails with [`EscrowError::NoContributionToRefund`].
+    /// Requires `investor` auth. Zeroes [`DataKey::InvestorContribution`] and records
+    /// [`DataKey::InvestorRefunded`] before transfer. A repeat call fails with
+    /// [`EscrowError::InvestorAlreadyRefunded`]; an investor with no contribution fails with
+    /// [`EscrowError::NoContributionToRefund`].
     ///
     /// # Errors
     /// Emits typed [`EscrowError`] codes when the escrow is not cancelled, the investor has no

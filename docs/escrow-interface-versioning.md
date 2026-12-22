@@ -38,6 +38,7 @@ Increment the constant when:
 3. **Return type changes in a non-backward-compatible way**
    - `fund() -> InvoiceEscrow` → `fund() -> (InvoiceEscrow, u64)`: **BUMP**
    - Removing a field from returned struct: **BUMP**
+   - Adding a required field to a returned struct: **BUMP**
 
 4. **Event `#[topic]` or shape changes**
    - Adding a required field to an event: **BUMP**
@@ -53,6 +54,14 @@ Do NOT increment for:
 - **Adding new `DataKey` variants** (storage-layer change; managed by `SCHEMA_VERSION`)
 - **Internal refactors** (no caller-facing change)
 - **Documentation or comment updates**
+
+---
+
+## Current interface version
+
+`CONTRACT_INTERFACE_VERSION` is **2**. Version 2 adds the required
+`refund_without_cancellation` field to `StateInconsistencyReport`; SDKs should
+verify `get_interface_version()` before decoding that report.
 
 ---
 

@@ -37,7 +37,8 @@ pub enum DataKey {
 pub struct SmeCollateralCommitment {
     pub asset: Symbol,        // Off-chain asset label (e.g., "USDC", "GOLD", "COMMODITY_X")
     pub amount: i128,         // Reported amount (in base units; not transferred)
-    pub recorded_at: u64,     // Soroban ledger timestamp (seconds since epoch)
+    pub recorded_at: u64,     // Soroban ledger timestamp at first record
+    pub updated_at: u64,      // Soroban ledger timestamp at latest replacement
 }
 ```
 

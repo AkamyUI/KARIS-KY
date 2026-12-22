@@ -381,8 +381,9 @@ stellar contract invoke \
   --investor <YOUR_STELLAR_ADDRESS>
 ```
 
-A second `refund` call will fail because your contribution is zeroed after the
-first successful transfer.
+A second `refund` call returns error 144 (`InvestorAlreadyRefunded`) after your
+first successful transfer. An address with no recorded contribution returns
+error 143 (`NoContributionToRefund`).
 
 ---
 

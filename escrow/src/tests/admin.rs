@@ -698,8 +698,7 @@ fn test_record_collateral_stored_and_does_not_block_settle() {
 }
 
 #[test]
-#[should_panic]
-fn test_collateral_zero_panics() {
+fn test_collateral_rejects_non_positive_amount_with_typed_error() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
     client.init(
@@ -723,11 +722,16 @@ fn test_collateral_zero_panics() {
         &None,
         &None,
     );
-    client.record_sme_collateral_commitment(
-        &symbol_short!("XLM"),
-        &0i128,
-        &soroban_sdk::String::from_str(&env, "property"),
-    );
+    for amount in [0i128, -1i128] {
+        assert_contract_error(
+            client.try_record_sme_collateral_commitment(
+                &symbol_short!("XLM"),
+                &amount,
+                &soroban_sdk::String::from_str(&env, "property"),
+            ),
+            EscrowError::CollateralAmountNotPositive,
+        );
+    }
 }
 
 #[test]

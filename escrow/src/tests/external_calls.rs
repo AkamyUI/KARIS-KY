@@ -557,3 +557,42 @@ fn test_sweep_terminal_dust_respects_liability_floor_during_partial_refunds() {
     let swept = client.sweep_terminal_dust(&500i128);
     assert_eq!(swept, 500i128);
 }
+
+#[test]
+fn archived_cancelled_sweep_preserves_unrefunded_principal() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, admin, sme) = setup(&env);
+    let token = install_stellar_asset_token(&env);
+    let investor = Address::generate(&env);
+
+    client.init(
+        &admin,
+        &soroban_sdk::String::from_str(&env, "ARCHIVE_LIABILITY"),
+        &sme,
+        &1_000i128,
+        &0i64,
+        &0u64,
+        &token.id,
+        &None,
+        &Address::generate(&env),
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+    client.fund(&investor, &100i128);
+    token.stellar.mint(&client.address, &100i128);
+    client.cancel_funding();
+    client.archive_escrow();
+
+    assert_contract_error(
+        client.try_sweep_terminal_dust(&100i128),
+        EscrowError::SweepExceedsLiabilityFloor,
+    );
+    assert_eq!(token.token.balance(&client.address), 100i128);
+}
