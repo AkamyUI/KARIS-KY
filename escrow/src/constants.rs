@@ -90,3 +90,15 @@ pub const MAX_STATE_SNAPSHOTS: u32 = 16;
 
 /// Pending legal-hold proposals expire one hour after admin authorization.
 pub const LEGAL_HOLD_PROPOSAL_TTL_SECS: u64 = 3_600;
+
+/// Custody assertion tolerance in basis points (0.1% = 10 bps).
+///
+/// When asserting that the contract balance covers recorded liabilities (funded_amount + accrued_yield),
+/// a small discrepancy is acceptable to account for:
+/// - Dust from prior partial sweeps (rounding down in `sweep_terminal_dust`).
+/// - Rounding artifacts in yield calculations (basis-point arithmetic).
+/// - Minor precision loss from fixed-point division.
+///
+/// This tolerance applies to settle, claim, and other value-bearing transitions.
+/// Violations beyond this threshold trigger [`EscrowError::InsufficientContractBalance`] (183).
+pub const CUSTODY_ASSERTION_DUST_TOLERANCE_BIPS: i64 = 10; // 0.1%

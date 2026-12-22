@@ -532,6 +532,18 @@ pub struct AssetCustodyVerified {
 }
 
 #[contractevent]
+pub struct AssetCustodyAssertionPassed {
+    #[topic]
+    pub name: Symbol,
+    pub invoice_id: Symbol,
+    pub contract_balance: i128,
+    pub base_liability: i128,
+    pub net_coupon: i128,
+    pub total_liability: i128,
+    pub tolerance: i128,
+}
+
+#[contractevent]
 pub struct PrimaryAttestationBound {
     #[topic]
     pub name: Symbol,
