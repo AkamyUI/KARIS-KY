@@ -1382,7 +1382,7 @@ fn test_sweep_terminal_dust_handles_sub_cap_balance() {
     let (client, admin, sme) = setup(&env);
     let token = crate::tests::install_stellar_asset_token(&env);
     let treasury = Address::generate(&env);
-    let dust_amount = MAX_DUST_SWEEP_AMOUNT - 1;
+    let dust_amount = crate::dust_sweep_ceiling_for_decimals(7) - 1;
 
     client.init(
         &admin,
