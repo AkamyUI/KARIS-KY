@@ -1,5 +1,10 @@
 # BUG: CI Coverage Threshold Not Applied to Integration Test Crate
 
+> Historical investigation. Its assumptions describe an earlier workflow and
+> are superseded by the enforced policy in
+> [docs/coverage-policy.md](docs/coverage-policy.md). Consult that policy for
+> current thresholds, exclusions, artifacts, and CI behavior.
+
 **Issue ID:** CI-COVERAGE-001  
 **Category:** BUG  
 **Status:** Needs full specification  

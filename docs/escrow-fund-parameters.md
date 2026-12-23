@@ -1,10 +1,10 @@
-# Escrow Batch Funding: `fund_batch` (Canonical Entrypoint)
+# Escrow Batch Funding: `batch_fund` (Canonical Entrypoint)
 
 ## Overview
 
-`fund_batch` is the **canonical** batch funding entrypoint for the karis-ky escrow contract. It is the single public interface for multi-investor funding in a single atomic transaction.
+`batch_fund` is the **canonical** batch funding entrypoint for the karis-ky escrow contract. `fund_batch` remains as a deprecated compatibility alias. Both names execute the same all-or-nothing transaction.
 
-**Decision:** This document establishes `fund_batch` as canonical to prevent duplication and implementation drift. All batch funding requests must use `fund_batch`.
+**Decision:** New batch funding requests should use `batch_fund`; the contract retains `fund_batch` as a deprecated alias for existing callers.
 
 ---
 
@@ -21,28 +21,26 @@ for complete details, boundary examples, and implications for operators integrat
 ## Quick Comparison: `fund` vs. `fund_with_commitment`
 
 ### Canonical Entrypoint
-- **Name:** `fund_batch`
-- **Signature:** `pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow`
+- **Name:** `batch_fund`
+- **Signature:** `pub fn batch_fund(env: Env, contributions: Vec<(Address, i128)>) -> InvoiceEscrow`
 - **Status:** Stable, long-term support
 
-### Alternative Names (Future Deprecation)
-If a naming variant (e.g., `batch_fund`) is ever added as an alias or alternative implementation:
+### Deprecated Compatibility Alias
+`fund_batch` forwards directly to the canonical implementation and is deprecated:
 
 1. It **must** be marked with the `#[deprecated]` attribute in Rust:
    ```rust
    #[deprecated(
-       since = "<version>",
-       note = "use `fund_batch` instead; this is deprecated for consolidation"
+       note = "use `batch_fund` instead"
    )]
-   pub fn batch_fund(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow {
-       // Forward to canonical implementation
-       Self::fund_batch(env, entries)
+   pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow {
+       Self::batch_fund(env, entries)
    }
    ```
 
 2. The deprecation note **must** be visible to SDK codegen and documentation tools (`cargo doc`).
 
-3. TypeScript client wrappers **must not** expose the deprecated name. Only `fundBatch` should be available, calling the canonical `fund_batch` entrypoint.
+3. The TypeScript `fundBatch` wrapper calls the canonical `batch_fund` contract entrypoint.
 
 ---
 
@@ -50,7 +48,7 @@ If a naming variant (e.g., `batch_fund`) is ever added as an alias or alternativ
 
 ### Function Signature
 ```rust
-pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow
+pub fn batch_fund(env: Env, contributions: Vec<(Address, i128)>) -> InvoiceEscrow
 ```
 
 ### Parameters
@@ -74,7 +72,7 @@ The updated [`InvoiceEscrow`] struct reflecting all entries applied.
 ### Events Emitted
 - **Per entry:** One `EscrowFunded` event (identical to single `fund()` semantics)
 - **Per entry:** One `FundReceived` event with yield/commitment details
-- **No batch-level summary event** (each entry is independently auditable)
+- **Once per batch:** One `BatchFundCompleted` summary event after every entry succeeds
 
 ### Invariants Enforced
 
@@ -82,7 +80,7 @@ All invariants from [`LiquifactEscrow::fund`] apply to each entry:
 
 | Invariant | Error on Violation | Notes |
 |-----------|-------------------|-------|
-| Amount > 0 | `EscrowAmountNotPositive` | Per entry |
+| Amount > 0 | `FundingAmountNotPositive` | Per entry |
 | Amount >= min_contribution floor | `FundingBelowMinContribution` | If floor is set |
 | Escrow in open status | `EscrowNotOpenForFunding` | Per entry |
 | Investor allowlisted (if gate active) | `InvestorNotAllowlisted` | Per entry |
@@ -109,7 +107,7 @@ If any entry causes the escrow to transition from **open** (`status 0`) to **fun
 **Soroban transaction atomicity guarantee:**
 - If **any** entry fails validation, the **entire batch is rolled back** without persisting any state changes.
 - No "partial funding" state is ever persisted.
-- Exception: If validation fails after some entries have already been applied, the error is returned and the transaction atomically reverts all changes from this call.
+- If validation fails after some entries have already been applied in memory, the error is returned and the transaction atomically reverts all changes from this call.
 
 ---
 
@@ -123,7 +121,7 @@ let entries = vec![
     (investor_c_address, 10_000i128),
 ];
 
-let result = contract.fund_batch(entries);
+let result = contract.batch_fund(entries);
 // All three investors funded (or entire batch reverted on first error)
 ```
 
@@ -193,7 +191,7 @@ await client.fundBatch(entries);  // 1 transaction
 
 ### No Breaking Changes
 - Existing `fund()` and `fund_with_commitment()` entrypoints remain unchanged.
-- `fund_batch` is a **new** capability, not a replacement; existing integrations are unaffected.
+- `batch_fund` is the canonical capability; the deprecated `fund_batch` alias remains available for existing integrations.
 
 ---
 
@@ -202,5 +200,5 @@ await client.fundBatch(entries);  // 1 transaction
 - [Escrow Lifecycle](escrow-lifecycle.md) — full state machine and transitions
 - [Escrow Init Parameters](escrow-init-parameters.md) — configuring caps and constraints
 - [Escrow Pro-Rata Payout](escrow-pro-rata.md) — how batch contributions affect share calculation
-- Rust contract: `escrow/src/lib.rs::LiquifactEscrow::fund_batch`
+- Rust contract: `escrow/src/lib.rs::LiquifactEscrow::batch_fund` (canonical), `fund_batch` (deprecated alias)
 - TypeScript SDK: `sdk-ts/src/client.ts::EscrowClient::fundBatch`

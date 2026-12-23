@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-02-10  
-**Refs:** `escrow/src/lib.rs::LiquifactEscrow::fund_batch`, `sdk-ts/src/client.ts::EscrowClient::fundBatch`, `docs/escrow-fund-parameters.md`
+**Refs:** `escrow/src/lib.rs::LiquifactEscrow::batch_fund`, `sdk-ts/src/client.ts::EscrowClient::fundBatch`, `docs/escrow-fund-parameters.md`
 
 ---
 
@@ -10,8 +10,8 @@
 
 The escrow contract supports batch funding to reduce transaction overhead during primary issuance workflows. Early iterations explored multiple naming schemes:
 
-1. **`fund_batch`** (implemented first; stable)
-2. **`batch_fund`** (considered as an alternative design)
+1. **`fund_batch`** (legacy compatibility entrypoint)
+2. **`batch_fund`** (canonical entrypoint)
 
 Both naming approaches serve the same semantic function: submit multiple `(investor, amount)` tuples in a single atomic call. The existence of two parallel names or implementations risks:
 
@@ -21,14 +21,14 @@ Both naming approaches serve the same semantic function: submit multiple `(inves
 
 ## Decision
 
-**`fund_batch` is the canonical batch funding entrypoint.**
+**`batch_fund` is the canonical batch funding entrypoint.**
 
-- **Single public interface:** All batch funding requests must use `fund_batch`.
-- **No duplication:** Any alternative naming variant (e.g., `batch_fund`, `batch_fund_many`, etc.) must:
+- **Canonical implementation:** New batch funding requests must use `batch_fund`.
+- **No duplication:** Any future naming variant must:
   1. Never exist as a parallel implementation with separate logic.
-  2. If added as a deprecated alias, must be marked with `#[deprecated]` in Rust with a message directing callers to `fund_batch`.
-  3. Forward directly to `fund_batch` without reimplementing validation or state mutations.
-- **SDK alignment:** The TypeScript client exposes only `fundBatch()`, which calls the canonical `fund_batch` entrypoint on the contract.
+  2. The legacy `fund_batch` entrypoint is marked `#[deprecated]` and directs callers to `batch_fund`.
+  3. It forwards directly to `batch_fund` without reimplementing validation or state mutations.
+- **SDK alignment:** The TypeScript client exposes `fundBatch()`, which calls the canonical `batch_fund` entrypoint.
 
 ## Rationale
 
@@ -36,39 +36,38 @@ Both naming approaches serve the same semantic function: submit multiple `(inves
 
 2. **Testing efficiency:** One implementation path means test suites are smaller and more effective. Equivalence testing (batch vs. sequential) is more tractable.
 
-3. **Future deprecation:** If a naming variant is ever added for backward compatibility with an earlier SDK, it can be deprecated without breaking existing code—only the new variant is marked `#[deprecated]`, while `fund_batch` remains stable.
+3. **Compatibility:** Existing callers of `fund_batch` continue to work through a deprecated forwarding alias.
 
-4. **Naming convention:** `fund_batch` follows the verb-noun pattern used elsewhere in the contract (`fund`, `fund_with_commitment`, `settle`, `withdraw`) and is the first-implemented name, so it has historical continuity.
+4. **Naming convention:** `batch_fund` is the established contract entrypoint used by the SDK wrapper.
 
 ## Implementation
 
 ### Rust Contract
-- `pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow` is the **canonical** entrypoint.
-- If `batch_fund` is ever added in a future release for compatibility, it must be:
+- `pub fn batch_fund(env: Env, contributions: Vec<(Address, i128)>) -> InvoiceEscrow` is the **canonical** entrypoint.
+- `fund_batch` is a deprecated forwarding alias:
   ```rust
   #[deprecated(
-      since = "<version>",
-      note = "use `fund_batch` instead; this alias is deprecated for consolidation"
+      note = "Use batch_fund instead."
   )]
-  pub fn batch_fund(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow {
-      Self::fund_batch(env, entries)
+  pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow {
+      Self::batch_fund(env, entries)
   }
   ```
-- Updated rustdoc for `fund_batch` explicitly labels it as canonical and discourages duplication.
+- Rustdoc documents all-or-nothing behavior for both entrypoints.
 
 ### TypeScript SDK
-- `async fundBatch(entries, source?)` is the only batch funding method exposed by `EscrowClient`.
-- JSDoc clarifies it is the canonical interface.
+- `async fundBatch(entries, source?)` is the batch funding method exposed by `EscrowClient`.
+- JSDoc clarifies it calls the canonical `batch_fund` entrypoint.
 - No `batchFund()` or other variants are exposed.
 
 ### Documentation
-- `docs/escrow-fund-parameters.md` documents `fund_batch` as canonical and specifies the deprecation policy if a variant is ever added.
-- Module-level rustdoc in `lib.rs` discourages adding alternative batch implementations.
+- `docs/escrow-fund-parameters.md` documents `batch_fund` as canonical and `fund_batch` as a deprecated alias.
+- Module-level rustdoc in `lib.rs` documents atomicity and the compatibility alias.
 
 ## Acceptance Criteria
 
-✓ Exactly one batch entrypoint (`fund_batch`) is public in the contract.  
-✓ Rustdoc for `fund_batch` labels it as canonical and warns against duplication.  
+✓ One canonical batch entrypoint (`batch_fund`) is used by new callers; `fund_batch` forwards to it.
+✓ Rustdoc for both batch entrypoints documents all-or-nothing behavior.
 ✓ TypeScript client exposes only `fundBatch()` (not `batchFund`).  
 ✓ Documentation clearly states the deprecation policy for future variants.  
 ✓ `cargo doc --no-deps` produces no broken intra-doc links (when Rust toolchain is available).  
@@ -76,6 +75,6 @@ Both naming approaches serve the same semantic function: submit multiple `(inves
 
 ## Related Decisions
 
-- [ADR-002: Authorization Boundaries](ADR-002-auth-boundaries.md) — `fund_batch` enforces per-investor auth for each entry.
+- [ADR-002: Authorization Boundaries](ADR-002-auth-boundaries.md) — `batch_fund` enforces per-investor auth for each entry.
 - [Escrow Lifecycle](../escrow-lifecycle.md) § Batch funding — semantics and state transitions.
 - [Escrow Fund Parameters](../escrow-fund-parameters.md) — comprehensive parameter specification and deprecation policy.

@@ -4,8 +4,22 @@ Soroban smart contracts for karis-ky, the invoice liquidity network on Stellar.
 This repository contains the `escrow` contract that holds investor funds for
 tokenized invoices until settlement and is maintained under the `karis-ky` project name.
 
-> **Security:** To report a vulnerability, please follow our [security policy](SECURITY.md).
-> Do not open public issues for security reports.
+📚 **[Full documentation index →](docs/INDEX.md)**
+
+---
+
+## Prerequisites
+
+- Rust 1.70+ (stable)
+- `wasm32v1-none` target for WASM builds: `rustup target add wasm32v1-none`
+- Soroban / Stellar CLI (optional — for deployment and contract interaction)
+
+For local development and CI, Rust alone is sufficient.
+
+### SDK Examples
+
+Common integration patterns are demonstrated in [`examples/basic_workflow.rs`](examples/basic_workflow.rs):
+init, fund, settle, claim, tiered yield, oracle settlement, and NFT minting workflows.
 
 ---
 
@@ -116,6 +130,7 @@ registry.
 | `init` | Create an invoice escrow; binds funding token, treasury, optional registry. See [parameter reference](docs/escrow-init-parameters.md). |
 | `fund` | Record investor principal; marks escrow funded when target is met. See [fund parameters reference](docs/escrow-fund-parameters.md). |
 | `fund_with_commitment` | First deposit with optional lock period; selects tiered yield. See [fund parameters reference](docs/escrow-fund-parameters.md). |
+| `batch_fund` | Atomically fund multiple investors; `fund_batch` is a deprecated compatibility alias. See [batch funding reference](docs/escrow-fund-parameters.md). |
 | `settle` | Mark a funded escrow as settled (SME auth required; maturity enforced). |
 | `clone_settled_escrow` | Clone a settled escrow template to create a new independent escrow with the same parameters (admin auth required). |
 | `withdraw` | SME pulls funded liquidity (accounting record). |

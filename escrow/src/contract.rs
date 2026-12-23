@@ -692,6 +692,42 @@ impl LiquifactEscrow {
         Self::detect_state_inconsistencies_impl(env)
     }
 
+    /// Admin-triggered audit entrypoint: runs state inconsistency detection and emits event.
+    ///
+    /// Unlike [`LiquifactEscrow::detect_state_inconsistencies`], this entrypoint:
+    /// - **Requires admin authorization**
+    /// - **Emits** a [`StateInconsistenciesDetected`] event with stable check identifiers
+    /// - Is intended for operator-initiated audits and compliance investigations
+    ///
+    /// **Storage:** no mutation except for the emitted event; this is a read-only audit.
+    ///
+    /// # Returns
+    /// Same [`StateInconsistencyReport`] as the read-only getter, including:
+    /// - All 10 boolean flags (one per invariant)
+    /// - `failed_check_count`: number of violations detected
+    /// - `failed_check_identifiers`: stable machine-readable symbols suitable for operator runbooks
+    ///
+    /// # Authorization
+    /// Requires admin signing.
+    ///
+    /// # Identifiers
+    /// Each failed check has a stable 6–7 character symbol identifier:
+    /// - `fd_exc`: funded exceeds target while status is open
+    /// - `fd_pos`: positive funding recorded while status is open
+    /// - `fd_zero`: zero funding recorded while status advanced
+    /// - `fn_ex`: funders exist while status is open
+    /// - `fn_no`: no funders while status advanced
+    /// - `sn_pre`: snapshot exists before funded state
+    /// - `sn_mis`: snapshot missing after funded state
+    /// - `st_pre`: settlement before maturity lock
+    /// - `inv_am`: invalid funding/amount values
+    /// - `inv_st`: invalid status value
+    ///
+    /// See `docs/escrow-read-api.md` for detailed remediation for each identifier.
+    pub fn run_state_audit(env: Env) -> StateInconsistencyReport {
+        Self::run_state_audit_impl(env)
+    }
+
     pub fn revoke_attestation_digest(env: Env, index: u32) {
         Self::revoke_attestation_digest_impl(env, index)
     }
@@ -1194,25 +1230,25 @@ impl LiquifactEscrow {
     /// - [`EscrowError::FundingBatchTooLarge`] if entries.len() > [`MAX_FUND_BATCH`]
     /// - Per-entry: all errors from [`LiquifactEscrow::fund`] for that investor/amount pair
     ///
-    /// # Events
-    /// One [`EscrowFunded`] event per entry (identical to single [`LiquifactEscrow::fund`] semantics).
+    /// Deprecated compatibility alias for [`LiquifactEscrow::batch_fund`].
+    ///
+    /// The entire transaction rolls back if any entry fails, including state changes and events
+    /// from earlier entries.
+    #[deprecated(note = "Use batch_fund instead.")]
     ///
     /// # Funded-target snapshot
     /// If any entry causes the escrow to transition to **funded** (status 0 → 1),
     /// [`DataKey::FundingCloseSnapshot`] is recorded exactly once. Remaining entries are
     /// processed even after transition.
     pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow {
-        Self::fund_batch_impl(env, entries)
+        Self::batch_fund_impl(env, entries)
     }
 
-    /// Batch funding entrypoint: record multiple investor principals in a single atomic call
-    /// and emit a [`BatchFundCompleted`] summary event when all entries succeed.
+    /// Canonical batch funding entrypoint: record multiple investor principals in a single
+    /// all-or-nothing transaction and emit a [`BatchFundCompleted`] summary event on success.
     ///
-    /// This is the canonical FEAT-001 entrypoint. It differs from [`LiquifactEscrow::fund_batch`]
-    /// in one key way: after every entry is processed it emits a single `BatchFundCompleted` event
-    /// carrying the aggregate totals (`total_funded_amount` and `investor_count`), which lets
-    /// indexers reconcile a batch submission with a single event lookup rather than scanning all
-    /// individual per-entry [`EscrowFunded`] events.
+    /// In addition to per-entry [`EscrowFunded`] events, it emits one `BatchFundCompleted` event
+    /// with aggregate totals (`total_funded_amount` and `investor_count`) for indexer reconciliation.
     ///
     /// Each entry is processed sequentially with per-investor [`Address::require_auth()`].
     /// All existing [`LiquifactEscrow::fund`] invariants (allowlist, caps, min contribution,
@@ -1277,6 +1313,25 @@ impl LiquifactEscrow {
     /// Emits [`EscrowError::InvestorClaimNotSettled`] (127) when escrow status is not `2` (settled).
     pub fn notify_settlement(env: Env) {
         Self::notify_settlement_impl(env)
+    }
+
+    /// Retry a failed settlement notification after the settlement notifier contract has been fixed.
+    ///
+    /// Settlement proceeds to completion even if the initial `notify_settlement` fails (per ADR-003).
+    /// This entrypoint allows operators to explicitly retry delivery after the notifier is fixed.
+    ///
+    /// # Authorization
+    /// Requires the current [`InvoiceEscrow::admin`] authorization.
+    ///
+    /// # Errors
+    /// - [`EscrowError::InvestorClaimNotSettled`] if escrow is not settled (status != 2).
+    /// - [`EscrowError::SettlementNotifierNotSet`] if no notifier is configured.
+    /// - [`EscrowError::NoSettlementNotificationRetryPending`] if no retry is pending.
+    ///
+    /// # Returns
+    /// `true` if the retry succeeded; `false` if it failed again (may retry again later).
+    pub fn retry_settlement_notification(env: Env) -> bool {
+        Self::retry_settlement_notification_impl(env)
     }
 
     pub fn settle(env: Env, partial_amount: Option<i128>) -> InvoiceEscrow {
@@ -1635,8 +1690,10 @@ impl LiquifactEscrow {
 
     /// Return an investor's recorded principal when the escrow is **cancelled** (status 4).
     ///
-    /// Requires `investor` auth. Zeroes [`DataKey::InvestorContribution`] after transfer so a
-    /// second call fails with [`EscrowError::NoContributionToRefund`].
+    /// Requires `investor` auth. Zeroes [`DataKey::InvestorContribution`] and records
+    /// [`DataKey::InvestorRefunded`] before transfer. A repeat call fails with
+    /// [`EscrowError::InvestorAlreadyRefunded`]; an investor with no contribution fails with
+    /// [`EscrowError::NoContributionToRefund`].
     ///
     /// # Errors
     /// Emits typed [`EscrowError`] codes when the escrow is not cancelled, the investor has no

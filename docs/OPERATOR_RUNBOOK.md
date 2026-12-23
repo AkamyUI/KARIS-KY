@@ -271,6 +271,25 @@ cargo llvm-cov \
 ls target/wasm32v1-none/release/karis-ky_escrow.wasm
 ```
 
+### Local WASM size attribution
+
+For CI-equivalent function-level attribution, install Twiggy and run the
+attribution script against a release WASM. Add `--baseline-wasm <path>` to
+compare symbols against another build; when a prior build is available, CI
+includes the largest growth and shrinkage symbols in the job summary if the
+size gate fails or the total binary changes by at least 1%.
+
+```bash
+cargo install twiggy --version 0.8.0 --locked
+cargo build --target wasm32v1-none --release -p karis_ky_escrow
+python3 scripts/wasm_size_attribution.py \
+  --wasm target/wasm32v1-none/release/karis_ky_escrow.wasm \
+  --out-dir /tmp/wasm-size-attribution
+```
+
+See the [dependency policy](escrow-dependency-policy.md#wasm-size-attribution)
+for the baseline-build and symbol-diff commands.
+
 ### Contract security checklist
 
 - [ ] `admin` is a multisig or governed contract (not an EOA alone).
@@ -568,16 +587,33 @@ Operators should set up alerts for:
 See [`docs/DEPLOYER_SECURITY.md`](DEPLOYER_SECURITY.md) §3.1 for event
 monitoring setup.
 
+### Indexer resume and gap recovery
+
+The indexer cursor is stored in the same SQLite transaction as the event
+idempotency keys and projection writes. Restart the worker with the same
+persistent database file; it resumes at the last committed ledger and replays
+an interrupted batch safely. Do not delete the database or move the cursor
+forward manually.
+
+When ledger range checks find a gap, the worker enters backfill mode and asks
+the configured historical RPC source for the missing ranges. Follow
+`karis_indexer_backfill_mode`, `karis_indexer_backfill_progress_ledger`, and
+the structured progress logs. If a gap remains, the cursor does not advance:
+restore historical RPC availability and retry the worker. Confirm backfill
+completion and cursor catch-up before closing the incident.
+
 ### Prometheus alert thresholds (concrete metric names)
 
 The backend exposes Prometheus metrics at `/metrics` (see
 [`docs/escrow-indexer.md`](escrow-indexer.md) for the full metric catalogue).
-Alert rules should reference the following series:
+Configure these indexer rules in the paging alert manager:
 
 | Signal | Metric | Suggested threshold |
 |--------|--------|---------------------|
-| Ingestion drops | `escrow_ingestion_dropped_total` | `increase(escrow_ingestion_dropped_total[5m]) > 0` |
-| Cursor lag | `escrow_cursor_lag_seconds` | `> 60` for 5m |
+| Cursor lag warning | `karis_indexer_cursor_lag_ledgers` | `> 5` for 2m |
+| Cursor lag critical/page | `karis_indexer_cursor_lag_ledgers` | `> 25` for 5m |
+| Backfill stalled/page | `karis_indexer_backfill_mode` | `== 1` for 5m |
+| Backfill failures | `karis_indexer_backfill_runs_total{outcome="failed"}` | `increase(...[5m]) > 0` |
 | RPC breaker open | `escrow_rpc_breaker_state` | `== 1` for 2m |
 | RPC retries | `escrow_rpc_retries_total` | `rate(escrow_rpc_retries_total[5m]) > 1` |
 | HTTP latency | `escrow_http_request_duration_seconds` | p95 `> 1.0` for 10m |
@@ -588,9 +624,131 @@ A ready-to-import Grafana dashboard is committed at
 [`docs/grafana-escrow-dashboard.json`](grafana-escrow-dashboard.json).
 =======
 
+
 ---
 
-## 9. Security notes for operators
+## 9. State audit entrypoint: Detecting ledger-wide inconsistencies
+
+### Scheduled audits via `run_state_audit()`
+
+The admin-gated `run_state_audit()` entrypoint checks all 10 logical invariants and emits a `StateInconsistenciesDetected` event with stable machine-readable identifiers. This is designed for:
+
+- **Scheduled compliance audits** (e.g., daily at 00:00 UTC, weekly for critical instances)
+- **Incident investigation** (operator-initiated when anomalies are suspected)
+- **Governance-triggered verification** (block votes to audit after contested settlement)
+
+**Usage:**
+
+```bash
+# Call the admin-gated audit
+stellar contract invoke \
+  --source-account ADMIN_ACCOUNT \
+  --rpc-url https://soroban-testnet.stellar.org \
+  --network-passphrase "Test SDF Network ; September 2015" \
+  --contract-id C1234...ABCD \
+  -- run_state_audit
+
+# Event emitted on-chain:
+# StateInconsistenciesDetected {
+#   invoice_id: "INV001",
+#   report: { 
+#     failed_check_count: 1,
+#     failed_check_identifiers: ["fd_exc"],
+#     ... (all 10 boolean flags)
+#   }
+# }
+```
+
+Index this event and correlate the returned identifiers with the remediation table below.
+
+### Read-Only Detector (No Permissions Required)
+
+`detect_state_inconsistencies()` performs the same checks but emits **no events** and requires **no authorization**. Use this for:
+
+- Frequent polling (safe to call in loops)
+- Off-chain monitoring without on-chain footprint
+- Diagnostic queries during incident response
+
+Both getters return the same `StateInconsistencyReport` with stable identifiers, ensuring off-chain tools and on-chain events use the same classification.
+
+### State Inconsistency Identifiers & Remediation
+
+Each of the 10 invariant checks has a stable 6–7 character symbol identifier. Use this table to triage and act:
+
+| Identifier | Check | Condition | Severity | Remediation |
+|-----------|-------|-----------|----------|-----------|
+| **st_pre** | settled_before_maturity_lock | `status == 2` AND `maturity > 0` AND `now < maturity` | 🔴 Critical | Escalate to governance; verify contract settlement logic and manual state edits |
+| **inv_st** | invalid_status_value | `status > 4` | 🔴 Critical | Storage corruption; escalate to infrastructure; do not proceed until root cause identified |
+| **inv_am** | invalid_funding_amounts | `funding_target <= 0` OR `amount <= 0` | 🔴 Critical | Immutable fields corrupted; escalate immediately; do not allow further operations |
+| **fn_no** | no_funders_advanced_status | `unique_funder_count == 0` AND `status >= 1` | 🔴 Critical | Investor records lost; cross-check with historical events; escalate to governance |
+| **sn_mis** | snapshot_missing_post_funded | No snapshot AND `status >= 2` (settled) | 🔴 Critical | Funding close data missing; verify contract version and settlement flow |
+| **fd_exc** | funded_exceeds_target_stale | `funded_amount > funding_target` AND `status == 0` | 🟡 Medium | Expected if SME initiates settlement immediately; verify settlement log; advance status if appropriate |
+| **fd_zero** | funded_zero_status_advanced | `funded_amount == 0` AND `status >= 1` | 🟡 Medium | Unusual but can occur if archived without investors; verify investor claim records |
+| **sn_pre** | snapshot_exists_not_funded | Snapshot exists AND `status < 1` | 🟡 Medium | Benign (extra data, not data loss); may indicate status reset; re-advance to funded if needed |
+| **fd_pos** | funded_positive_status_open | `funded_amount > 0` AND `status == 0` | 🟢 Low | Normal during active fundraising phase; not an error |
+| **fn_ex** | funders_exist_status_open | `unique_funder_count > 0` AND `status == 0` | 🟢 Low | Normal during active fundraising phase; not an error |
+
+**Operator decision tree:**
+
+```
+run_state_audit() returns report with failed_check_count > 0
+
+├─ Check severity (Critical / Medium / Low)
+│
+├─ CRITICAL identifiers present?
+│  ├─ YES → Page on-call immediately
+│  │      → Retrieve full escrow state via get_escrow_summary()
+│  │      → Verify contract code path that led to this state
+│  │      → If legitimate (e.g., admin override), document decision
+│  │      → If accidental, escalate to governance for state reversal
+│  │
+│  └─ NO  → Continue to Medium checks
+│
+├─ MEDIUM identifiers present?
+│  ├─ YES → Create incident ticket
+│  │      → Review recent state transition events (funding, settlement, claims)
+│  │      → Verify settlement flow in settlement.rs
+│  │      → If transient (e.g., just reached funding target), expect auto-advance
+│  │      → If stale, escalate for investigation
+│  │
+│  └─ NO  → Continue to Low checks
+│
+└─ LOW identifiers present?
+   └─ Not an error; log for observability; continue normal operations
+```
+
+### Integration with Compliance & Monitoring
+
+**For Datadog / Splunk / ELK:**
+
+Index the `StateInconsistenciesDetected` event with a `failed_check_count > 0` filter. Alert on:
+- Any CRITICAL identifier
+- Multiple MEDIUM identifiers in a single audit
+- Same identifier appearing 2+ times across different escrow instances
+
+**For Governance:**
+
+Before approving any critical state changes (e.g., cancel, archive, withdraw after dispute), call `run_state_audit()` and attach the results to the proposal. This provides an on-chain audit trail.
+
+**Example governance proposal:**
+
+```
+Proposal: Approve withdrawal of escrow INV001 to SME following disputed settlement claim.
+
+Pre-approval attestation:
+1. Call run_state_audit() ← Verify no critical inconsistencies
+   Report: failed_check_count = 0 ✓
+2. Call get_escrow_summary() ← Confirm status and legal hold
+   Status: 2 (settled), Legal hold: false ✓
+3. Verify claims history via SDK ← Ensure all investor claims processed
+   Claimed: 50/50 unique funders ✓
+
+Approved for withdrawal by governance vote #1234.
+```
+
+---
+
+## 10. Security notes for operators (formerly §9)
 
 ### Token economics (out of scope)
 
@@ -616,6 +774,21 @@ expose that entrypoint, so operators should use redeploy for new WASM.
   authorization, and `accept_admin` requires the proposed successor's
   authorization. Test both steps on Testnet before executing on Mainnet.
 
+### Escrow lifecycle and refunds
+
+Use the [status/action matrix](arch/state-machine.csv) as the canonical reference
+for lifecycle gates and their typed errors. Refunds are available only after
+funding cancellation; each investor can refund once, and a repeat refund returns
+error 144 (`InvestorAlreadyRefunded`). An investor with no recorded contribution
+returns error 143 (`NoContributionToRefund`). Reconcile those typed outcomes
+against the emitted refund events and investor markers rather than treating a
+repeat call as a successful no-op.
+
+Archival is allowed only after settlement, withdrawal, or cancellation. A settled
+escrow cannot be archived while investor payouts remain unclaimed. After archival,
+refunds are closed, so complete investor refunds before archiving cancelled
+escrows.
+
 ### `migrate()` is not a no-op
 
 Calling `migrate()` with a mismatched `from_version` **panics and aborts the
@@ -625,7 +798,7 @@ first implementing the migration path.
 
 ---
 
-## 10. Version compatibility matrix
+## 11. Version compatibility matrix
 
 | WASM version (SCHEMA_VERSION) | Can read data from | Notes |
 |-------------------------------|-------------------|-------|
@@ -636,7 +809,7 @@ first implementing the migration path.
 
 ---
 
-## 11. Glossary
+## 12. Glossary
 
 | Term | Meaning in this context |
 |------|------------------------|

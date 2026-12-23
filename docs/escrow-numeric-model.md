@@ -19,19 +19,86 @@ This contract uses Soroban host values and Rust integer types directly. It does 
 - A zero commitment stores `0`, meaning no additional investor claim-time gate.
 - Boundary values are inclusive: a timestamp plus commitment that equals `u64::MAX` is representable; only values above `u64::MAX` fail.
 
+## Custody assertions and tolerance policy
+
+This contract asserts custody sufficiency at all value-bearing transitions: **settle**, **claim**, **batch_claim**, **delegate_claim**, **reinvest**, and **refund**. These assertions verify that the contract's token balance covers recorded liabilities (principal and accrued yield).
+
+### Liabilities and custody formula
+
+For each value transition, the contract computes:
+
+```text
+base_liability = funded_amount - distributed_principal
+  (outstanding principal owed to investors after refunds)
+
+gross_coupon = settlement_basis * yield_bps / 10_000
+  (yield accrued on the settled amount)
+
+fee_amount = gross_coupon * fee_bps / 10_000
+  (protocol fee collected)
+
+net_coupon = gross_coupon - fee_amount
+  (net yield available to investors after fee deduction)
+
+total_liability = base_liability + net_coupon
+  (principal + net yield)
+
+tolerance = (total_liability * CUSTODY_ASSERTION_DUST_TOLERANCE_BIPS) / 10_000
+  (acceptable discrepancy, default 10 bps = 0.1%)
+
+Assertion passes if: contract_balance >= total_liability - tolerance
+```
+
+### Tolerance rationale
+
+A small tolerance (10 bps = 0.1%) is acceptable because:
+
+- **Dust from prior sweeps**: `sweep_terminal_dust` rounds down when computing effective amounts, leaving small remainders in the contract.
+- **Rounding artifacts**: All yield calculations use basis-point arithmetic; fixed-point division can produce small precision loss.
+- **Fixed-point conversion**: Transitions between principal, yield, and fees involve multiple divisions; compounding rounding differences are bounded.
+
+### Violations and error handling
+
+If `contract_balance < total_liability - tolerance`, the contract emits `EscrowError::InsufficientContractBalance` (code 183) and **halts**:
+
+- **Settle**: Settlement is blocked.
+- **Claim / Batch Claim / Delegate Claim**: Individual or batch claims are blocked.
+- **Reinvest**: Reinvestment is blocked.
+- **Refund**: Refund is blocked.
+
+This prevents inconsistent book-keeping: the contract will never record a claim, refund, or settlement while unable to service remaining investor liabilities.
+
+### Custody constants
+
+```rust
+/// Custody assertion tolerance in basis points (0.1% = 10 bps).
+pub const CUSTODY_ASSERTION_DUST_TOLERANCE_BIPS: i64 = 10;
+```
+
+See [`escrow/src/constants.rs`](../escrow/src/constants.rs).
+
 ## Funding invariants (property-based)
 
-This contract’s funding accounting and state transitions are intended to obey these invariants for all orderings of `fund` / `fund_with_commitment` calls.
+This contract's funding accounting and state transitions are intended to obey these invariants for all orderings of `fund` / `fund_with_commitment` calls.
 
-- **Conservation (principal accounting):** while the escrow is open, `escrow.funded_amount` must equal the sum of every investor’s stored `get_contribution(addr)`.
+- **Conservation (principal accounting):** while the escrow is open, `escrow.funded_amount` must equal the sum of every investor's stored `get_contribution(addr)`.
 - **Unique funder count:** `get_unique_funder_count()` must equal the number of distinct investor addresses whose `get_contribution(addr) > 0`.
 - **Cap enforcement (never exceeded):**
-  - When `max_per_investor` is configured, each investor’s running contribution must never exceed the configured cap.
+  - When `max_per_investor` is configured, each investor's running contribution must never exceed the configured cap.
   - When `max_unique_investors` is configured, the contract must never allow more distinct funders than the configured cap.
 - **Status transition:** `escrow.status` must flip from `0` (open) to `1` (funded) **exactly at the first call** where `funded_amount >= funding_target` becomes true.
 - **FundingCloseSnapshot semantics:** on the funded transition, `FundingCloseSnapshot` is written once with `total_principal == escrow.funded_amount` (including over-funding), and it must remain immutable across later reads.
 
 These invariants are validated with randomized property tests in `escrow/src/tests/properties.rs`.
+
+## Executable numeric examples
+
+These asserted rustdoc examples call the same helpers used by the contract:
+
+- [Payout computation](../escrow/src/numeric_examples/payout.md#payout-computation)
+- [Fee application](../escrow/src/numeric_examples/fee.md#fee-application)
+- [Tier selection](../escrow/src/numeric_examples/tier.md#tier-selection)
+- [Yield slippage](../escrow/src/numeric_examples/slippage.md#yield-slippage)
 
 ## Integration Guidance
 
@@ -39,4 +106,3 @@ These invariants are validated with randomized property tests in `escrow/src/tes
 - Risk and accounting systems should use integer arithmetic for base-unit amounts and rational math for pro-rata ratios; avoid floating-point rounding when reconciling on-chain state.
 - Maturity and claim-lock checks are ledger-time checks, not wall-clock oracle checks.
 - Unsupported token economics remain out of scope. Fee-on-transfer, rebasing, malicious, or callback-heavy tokens are covered separately in [`escrow/src/external_calls.rs`](../escrow/src/external_calls.rs) and [`ESCROW_TOKEN_INTEGRATION_CHECKLIST.md`](ESCROW_TOKEN_INTEGRATION_CHECKLIST.md).
-

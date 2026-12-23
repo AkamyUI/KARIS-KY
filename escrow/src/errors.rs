@@ -179,6 +179,8 @@ pub enum EscrowError {
     RefundNotCancelled = 142,
     /// [`LiquifactEscrow::refund`] for an address with zero contribution.
     NoContributionToRefund = 143,
+    /// [`LiquifactEscrow::refund`] called after the investor has already been refunded.
+    InvestorAlreadyRefunded = 144,
 
     /// `clear_legal_hold` was called without a prior `request_legal_hold_clear`.
     LegalHoldClearRequestMissing = 150,
@@ -288,6 +290,11 @@ pub enum EscrowError {
     /// [`LiquifactEscrow::archive_escrow`] blocked by unclaimed investor payouts.
     /// All investors must claim before archiving a settled escrow.
     ArchiveBlockedByUnclaimedPayouts = 215,
+    
+    /// [`LiquifactEscrow::notify_settlement`] called when no settlement notifier is configured.
+    SettlementNotifierNotSet = 216,
+    /// [`LiquifactEscrow::retry_settlement_notification`] called when no pending notification retry is recorded.
+    NoSettlementNotificationRetryPending = 217,
 }
 
 #[inline(always)]

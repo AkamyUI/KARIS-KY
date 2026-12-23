@@ -51,7 +51,9 @@ mod batch_claim;
 mod cap_validation;
 mod clone;
 mod coverage;
+mod custody_assertions;
 mod dos_analysis;
+mod dust_sweep_ceiling;
 mod event_schema_conformance;
 mod external_calls;
 mod external_calls_mocked;
@@ -59,6 +61,7 @@ mod fee_collection;
 mod funding;
 mod get_limits;
 mod health_and_events;
+mod health_equivalence;
 mod health_warning_priority;
 mod history_pagination;
 mod import_state_fresh_instance;
@@ -71,8 +74,12 @@ mod properties_funding;
 mod read_only_invariant;
 mod secure_rng;
 mod settlement;
+mod settlement_notifier_failures;
 mod settle_gas_benchmark;
 mod sharding_aggregate_benchmark;
+mod state_inconsistency;
+mod state_inconsistency_stable_ids;
+mod storage_key_cost_benchmark;
 mod tier_base_yield;
 mod tokenomics;
 mod upgrade_compat;
@@ -154,6 +161,20 @@ pub fn default_init(client: &LiquifactEscrowClient<'_>, env: &Env, admin: &Addre
         &token,
         &None,
         &treasury,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+        &None,
+    );
+}
 
 /// Test: Verify that all EscrowError variants have unique discriminant codes.
 ///
@@ -310,18 +331,6 @@ fn test_escrow_error_codes_are_unique() {
         duplicates.is_empty(),
         "Found duplicate EscrowError discriminants: {:?}",
         duplicates
-    );
-}
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-        &None, // No max funding rate
-        &None, // No yield slippage threshold
-        &None, // No settlement notifier
-        &None, // No KYC provider
-        &None, // No admin roles
     );
 }
 

@@ -46,6 +46,13 @@
 //! out-of-scope token economics. The balance-delta checks serve as a technical safety net,
 //! but proper token selection through governance processes remains essential.
 //!
+//! # Settlement notifier invocation
+//!
+//! The [`notify_settlement_with_bounded_catch`] wrapper invokes an external settlement notifier contract
+//! with bounded error handling. Per ADR-003, settlement finality **must not depend** on the notifier's
+//! liveness. All failure modes (revert, malformed return, gas exhaustion) are caught and recorded
+//! for operator-driven retry, allowing settlement to proceed atomically.
+//!
 //! # Soroban execution and "reentrancy"
 //!
 //! Unlike many EVM environments, Soroban does not allow the classic pattern of an external call
@@ -67,7 +74,94 @@
 //! post-call accounting invariants at the external-call boundary where token behavior is observed.
 
 use crate::{ensure, fail, EscrowError};
-use soroban_sdk::{token::TokenClient, Address, Env, MuxedAddress, Symbol};
+use soroban_sdk::{token::TokenClient, Address, Env, InvokeContractError, MuxedAddress, String, Symbol};
+
+/// Bounded catch-and-record wrapper for settlement notifier invocation.
+///
+/// **Failure semantics (per ADR-003):**
+/// Settlement must not revert due to notifier failure. This function catches all failure modes:
+/// - Notifier contract revert (error code 4)
+/// - Notifier returning non-unit type (error code 5)
+/// - Notifier gas exhaustion during simulation
+///
+/// # Arguments
+///
+/// * `env` - The Soroban environment
+/// * `notifier` - Address of the settlement notifier contract
+/// * `invoice_id` - Invoice identifier (Symbol) to pass to the notifier
+/// * `funded_amount` - Total funded principal amount
+/// * `yield_bps` - Configured yield in basis points
+/// * `settled_at` - Ledger timestamp of settlement
+///
+/// # Returns
+///
+/// A tuple `(success: bool, error_message: Option<String>)` where:
+/// - `(true, None)`: notifier invocation succeeded
+/// - `(false, Some(msg))`: notifier invocation failed; `msg` describes the error type
+/// - `(false, None)`: unexpected error type (should never happen)
+///
+/// The caller is responsible for recording the outcome in `SettlementNotificationFailed` event
+/// and setting/clearing `DataKey::SettlementNotificationPendingRetry` based on the result.
+pub fn notify_settlement_with_bounded_catch(
+    env: &Env,
+    notifier: &Address,
+    invoice_id: Symbol,
+    funded_amount: i128,
+    yield_bps: i64,
+    settled_at: u64,
+) -> (bool, Option<String>) {
+    let args = soroban_sdk::vec![
+        env,
+        invoice_id.to_val(),
+        funded_amount.into_val(env),
+        yield_bps.into_val(env),
+        settled_at.into_val(env),
+    ];
+
+    match env.try_invoke_contract::<(), (), _>(
+        notifier,
+        &Symbol::new(env, "on_settle"),
+        args,
+    ) {
+        Ok(Ok(())) => {
+            // Success: notifier accepted and returned unit type.
+            (true, None)
+        }
+        Ok(Err(err)) => {
+            // Notifier contract returned an error (revert or failed invocation).
+            let error_msg = match err {
+                InvokeContractError::WasmInvocationFailed => {
+                    String::from_str(env, "Notifier contract execution failed (revert or trap)")
+                }
+                InvokeContractError::InvalidAction => {
+                    String::from_str(env, "Invalid notifier contract action")
+                }
+                InvokeContractError::InvalidArgument => {
+                    String::from_str(
+                        env,
+                        "Invalid argument passed to notifier (signature mismatch)",
+                    )
+                }
+                InvokeContractError::InvalidReturnType => {
+                    String::from_str(env, "Notifier returned non-unit type (signature mismatch)")
+                }
+                _ => String::from_str(env, "Unknown notifier invocation error"),
+            };
+            (false, Some(error_msg))
+        }
+        Err(_) => {
+            // Unexpected error from try_invoke_contract (e.g., environment error).
+            // This should not happen in normal operation; treat as failure with generic message.
+            (
+                false,
+                Some(String::from_str(
+                    env,
+                    "Unexpected error invoking notifier (environment error)",
+                )),
+            )
+        }
+    }
+}
 
 /// Attempt to register this escrow with the configured registry.
 ///

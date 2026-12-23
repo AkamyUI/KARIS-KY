@@ -2631,6 +2631,96 @@ fn init_with_token<'a>(
 }
 
 #[test]
+fn money_entrypoints_reject_zero_and_negative_amounts_with_typed_errors() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let (token, _) = init_with_token(&env, &client, &admin, &sme);
+    let investor = Address::generate(&env);
+
+    for amount in [0i128, -1i128] {
+        assert_contract_error(
+            client.try_fund(&investor, &amount),
+            EscrowError::FundingAmountNotPositive,
+        );
+        assert_contract_error(
+            client.try_fund_with_commitment(&investor, &amount, &0),
+            EscrowError::FundingAmountNotPositive,
+        );
+        assert_contract_error(
+            client.try_update_funding_target(&amount),
+            EscrowError::TargetNotPositive,
+        );
+        assert_contract_error(
+            client.try_sweep_terminal_dust(&amount),
+            EscrowError::SweepAmountNotPositive,
+        );
+    }
+
+    assert_eq!(token.token.balance(&investor), 0);
+    assert_eq!(client.get_escrow().funded_amount, 0);
+}
+
+#[allow(deprecated)]
+fn assert_invalid_middle_batch_rolls_back(canonical_batch_fund: bool, invalid_amount: i128) {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let (token, _) = init_with_token(&env, &client, &admin, &sme);
+    let first = Address::generate(&env);
+    let invalid = Address::generate(&env);
+    let last = Address::generate(&env);
+    for investor in [&first, &invalid, &last] {
+        token.stellar.mint(investor, &100i128);
+    }
+    let contributions = soroban_sdk::vec![
+        &env,
+        (first.clone(), 10i128),
+        (invalid.clone(), invalid_amount),
+        (last.clone(), 10i128),
+    ];
+    let events_before = env.events().all();
+
+    let result = if canonical_batch_fund {
+        client.try_batch_fund(&contributions)
+    } else {
+        client.try_fund_batch(&contributions)
+    };
+    assert_contract_error(result, EscrowError::FundingAmountNotPositive);
+
+    let escrow = client.get_escrow();
+    assert_eq!(escrow.funded_amount, 0);
+    assert_eq!(escrow.status, 0);
+    assert_eq!(client.get_unique_funder_count(), 0);
+    assert_eq!(client.get_contribution(&first), 0);
+    assert_eq!(client.get_contribution(&invalid), 0);
+    assert_eq!(client.get_contribution(&last), 0);
+    for investor in [&first, &invalid, &last] {
+        assert_eq!(token.token.balance(investor), 100);
+    }
+    assert_eq!(token.token.balance(&client.address), 0);
+    assert_eq!(env.events().all(), events_before);
+}
+
+#[test]
+fn batch_fund_is_all_or_nothing_for_invalid_middle_entry() {
+    assert_invalid_middle_batch_rolls_back(true, 0);
+}
+
+#[test]
+fn fund_batch_is_all_or_nothing_for_invalid_middle_entry() {
+    assert_invalid_middle_batch_rolls_back(false, 0);
+}
+
+#[test]
+fn batch_fund_is_all_or_nothing_for_negative_middle_entry() {
+    assert_invalid_middle_batch_rolls_back(true, -1);
+}
+
+#[test]
+fn fund_batch_is_all_or_nothing_for_negative_middle_entry() {
+    assert_invalid_middle_batch_rolls_back(false, -1);
+}
+
+#[test]
 fn test_cancel_funding_transitions_to_status_4() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
@@ -2741,8 +2831,7 @@ fn test_refund_marks_investor_refunded() {
 }
 
 #[test]
-#[should_panic]
-fn test_refund_double_spend_panics() {
+fn test_refund_double_spend_has_distinct_typed_error() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
     let investor = Address::generate(&env);
@@ -2752,7 +2841,25 @@ fn test_refund_double_spend_panics() {
     client.fund(&investor, &(TARGET / 2));
     client.cancel_funding();
     client.refund(&investor);
-    client.refund(&investor); // second call must panic
+    assert_contract_error(
+        client.try_refund(&investor),
+        EscrowError::InvestorAlreadyRefunded,
+    );
+}
+
+#[test]
+fn test_refund_without_contribution_has_distinct_typed_error() {
+    let env = Env::default();
+    let (client, admin, sme) = setup(&env);
+    let (token, _) = init_with_token(&env, &client, &admin, &sme);
+    client.cancel_funding();
+
+    let investor = Address::generate(&env);
+    token.stellar.mint(&client.address, &1i128);
+    assert_contract_error(
+        client.try_refund(&investor),
+        EscrowError::NoContributionToRefund,
+    );
 }
 
 #[test]
@@ -3826,9 +3933,9 @@ fn test_batch_fund_is_atomic_when_last_entry_is_not_allowlisted() {
     client.set_investor_allowlisted(&allowed_two, &true);
 
     let mut entries = SorobanVec::new(&env);
-    entries.push_back((allowed_one.clone(), 1_000i128));
-    entries.push_back((allowed_two.clone(), 2_000i128));
-    entries.push_back((not_allowlisted.clone(), 3_000i128));
+    entries.push_back((allowed_one.clone(), 60_000_000_000i128));
+    entries.push_back((allowed_two.clone(), 40_000_000_000i128));
+    entries.push_back((not_allowlisted.clone(), 1_000i128));
 
     assert_contract_error(
         client.try_batch_fund(&entries),
@@ -3840,6 +3947,14 @@ fn test_batch_fund_is_atomic_when_last_entry_is_not_allowlisted() {
     assert_eq!(client.get_contribution(&allowed_two), 0);
     assert_eq!(client.get_contribution(&not_allowlisted), 0);
     assert_eq!(client.get_unique_funder_count(), 0);
+    assert!(
+        client.get_funding_close_snapshot().is_none(),
+        "failed batch must not persist the funding-close snapshot"
+    );
+    assert!(
+        client.get_funding_close_merkle_root().is_none(),
+        "failed batch must not persist the funding-close Merkle root"
+    );
 }
 
 #[test]

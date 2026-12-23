@@ -1,0 +1,173 @@
+name: Coverage PR comment
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Download coverage artifact
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p coverage-artifact
+          if ! gh run download "$RUN_ID" \
+            --repo "$REPOSITORY" \
+            --name coverage-report-fast \
+            --dir coverage-artifact; then
+            echo "Coverage artifact is unavailable; skipping PR comment."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -s coverage-artifact/cov.json ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build sanitized per-file comment
+        if: steps.download.outputs.available == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import math
+          import os
+          import re
+          from pathlib import Path
+
+          def load(path):
+              candidate = Path(path)
+              return (
+                  json.loads(candidate.read_text(encoding="utf-8"))
+                  if candidate.is_file()
+                  else None
+              )
+
+          def normalize(filename):
+              filename = filename.replace("\\", "/")
+              for prefix in ("escrow/src/", "repl-cli/src/"):
+                  index = filename.rfind(prefix)
+                  if index >= 0:
+                      path = filename[index:]
+                      if re.fullmatch(r"(?:escrow|repl-cli)/src/[A-Za-z0-9_./-]+\.rs", path):
+                          if ".." not in path.split("/"):
+                              return path
+              return None
+
+          def files(data):
+              return {
+                  path: item
+                  for item in data.get("data", [{}])[0].get("files", [])
+                  if item.get("filename")
+                  for path in [normalize(item["filename"])]
+                  if path and not path.startswith("escrow/src/tests/")
+                  and path not in {
+                      "escrow/src/tests.rs",
+                      "escrow/src/test_allowlist_tests.rs",
+                  }
+              }
+
+          def metrics(item):
+              line_data = item.get("summary", {}).get("lines", {})
+              count = int(line_data.get("count", 0))
+              covered = int(line_data.get("covered", 0))
+              percent = float(line_data.get("percent", 0.0))
+              if not math.isfinite(percent) or not 0 <= percent <= 100:
+                  return None
+              return count, covered, percent
+
+          current = load("coverage-artifact/cov.json")
+          baseline = load("coverage-artifact/cov-main.json")
+          if current is None:
+              raise SystemExit("Coverage JSON is missing from the downloaded artifact")
+
+          current_files = files(current)
+          baseline_files = files(baseline) if baseline else {}
+          totals = current.get("data", [{}])[0].get("totals", {}).get("lines", {})
+          total_pct = float(totals.get("percent", 0.0))
+          if not math.isfinite(total_pct) or not 0 <= total_pct <= 100:
+              raise SystemExit("Coverage JSON has an invalid workspace percentage")
+          baseline_totals = (
+              baseline.get("data", [{}])[0].get("totals", {}).get("lines", {})
+              if baseline else {}
+          )
+          try:
+              baseline_pct = float(baseline_totals["percent"])
+              if not math.isfinite(baseline_pct) or not 0 <= baseline_pct <= 100:
+                  raise ValueError("invalid baseline percentage")
+              total_delta = f"{total_pct - baseline_pct:+.2f}%"
+          except (KeyError, TypeError, ValueError):
+              total_delta = "n/a"
+
+          lines = [
+              "<!-- coverage-policy-report -->",
+              "## Coverage report",
+              "",
+              f"Workspace line coverage: **{total_pct:.2f}%** (delta vs main: {total_delta}).",
+              "",
+              "| Rust source file | Coverage | Delta vs main |",
+              "| --- | ---: | ---: |",
+          ]
+          for path, item in sorted(current_files.items()):
+              current_metrics = metrics(item)
+              if current_metrics is None:
+                  continue
+              count, covered, percent = current_metrics
+              base_metrics = metrics(baseline_files[path]) if path in baseline_files else None
+              delta = "n/a" if base_metrics is None else f"{percent - base_metrics[2]:+.2f}%"
+              lines.append(
+                  f"| `{path}` | {covered}/{count} ({percent:.2f}%) | {delta} |"
+              )
+          lines.extend([
+              "",
+              f"[Download HTML and JSON reports](https://github.com/{os.environ['REPOSITORY']}/actions/runs/"
+              f"{os.environ['RUN_ID']}/artifacts).",
+          ])
+          Path("coverage-comment.md").write_text("\n".join(lines) + "\n")
+          PY
+
+          pull_number="$(gh api \
+            "repos/$REPOSITORY/commits/$HEAD_SHA/pulls" \
+            --jq '[.[] | select(.base.ref == "main")][0].number // empty')"
+          if [ -z "$pull_number" ]; then
+            echo "No pull request found for workflow commit; skipping comment."
+            exit 0
+          fi
+
+          comment_id="$(gh api --paginate \
+            "repos/$REPOSITORY/issues/$pull_number/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- coverage-policy-report -->"))) | .id' \
+            | tail -n 1)"
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH \
+              "repos/$REPOSITORY/issues/comments/$comment_id" \
+              -f body="$(cat coverage-comment.md)" >/dev/null
+          else
+            gh api --method POST \
+              "repos/$REPOSITORY/issues/$pull_number/comments" \
+              -f body="$(cat coverage-comment.md)" >/dev/null
+          fi

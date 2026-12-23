@@ -151,7 +151,7 @@ fn test_clone_settled_escrow_not_settled() {
 
 /// Clone fails with non-positive amount.
 #[test]
-fn test_clone_settled_escrow_zero_amount() {
+fn test_clone_settled_escrow_rejects_non_positive_amount() {
     let env = Env::default();
 
     // Deploy and settle template
@@ -187,11 +187,11 @@ fn test_clone_settled_escrow_zero_amount() {
     let target_id = env.register(LiquifactEscrow, ());
     let target_client = super::LiquifactEscrowClient::new(&env, &target_id);
 
-    // Try with zero amount - should fail with CloneAmountNotPositive (171)
-    let result =
-        target_client.try_clone_settled_escrow(&env, &String::from_str(&env, "ZERO"), &0i128);
-
-    assert!(result.is_err(), "clone should fail with zero amount");
+    for amount in [0i128, -1i128] {
+        let result =
+            target_client.try_clone_settled_escrow(&env, &String::from_str(&env, "ZERO"), &amount);
+        super::assert_contract_error(result, crate::EscrowError::CloneAmountNotPositive);
+    }
 }
 
 /// Clone fails when template escrow has zero funding target.
@@ -569,7 +569,7 @@ fn test_clone_invoice_id_is_new() {
     let clone_id = env.register(LiquifactEscrow, ());
     let clone_client = super::LiquifactEscrowClient::new(&env, &clone_id);
 
-    clone_client.clone_settled_escrow(&env, &String::from_str(&env, "FRESHID001"), &50_000i128);
+    clone_client.clone_settled_escrow(&env, &String::from_str(&env, "FRESHID01"), &50_000i128);
 
     let clone_escrow = clone_client.get_escrow();
     let template_escrow = template.get_escrow();
@@ -580,7 +580,7 @@ fn test_clone_invoice_id_is_new() {
     );
     assert_eq!(
         clone_escrow.invoice_id,
-        soroban_sdk::symbol_short!("FRESHID001"),
+        soroban_sdk::symbol_short!("FRESHID01"),
         "clone must use the caller-supplied invoice_id"
     );
 }

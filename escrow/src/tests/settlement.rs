@@ -2794,8 +2794,7 @@ fn reinvest_yield_allows_rollover_into_funding_target() {
 }
 
 #[test]
-#[should_panic]
-fn reinvest_yield_rejects_non_positive_amount() {
+fn reinvest_yield_rejects_non_positive_amount_with_typed_error() {
     let env = Env::default();
     env.mock_all_auths();
     let (source_client, admin, sme) = setup(&env);
@@ -2828,7 +2827,14 @@ fn reinvest_yield_rejects_non_positive_amount() {
         &None,
     );
 
-    source_client.reinvest_yield(&investor, &target_client.address, &0i128);
+    assert_contract_error(
+        source_client.try_reinvest_yield(&investor, &target_client.address, &0i128),
+        crate::EscrowError::ReinvestAmountNotPositive,
+    );
+    assert_contract_error(
+        source_client.try_reinvest_yield(&investor, &target_client.address, &-1i128),
+        crate::EscrowError::ReinvestAmountNotPositive,
+    );
 }
 
 #[test]
