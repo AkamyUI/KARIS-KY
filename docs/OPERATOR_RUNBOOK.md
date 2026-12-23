@@ -624,9 +624,131 @@ A ready-to-import Grafana dashboard is committed at
 [`docs/grafana-escrow-dashboard.json`](grafana-escrow-dashboard.json).
 =======
 
+
 ---
 
-## 9. Security notes for operators
+## 9. State audit entrypoint: Detecting ledger-wide inconsistencies
+
+### Scheduled audits via `run_state_audit()`
+
+The admin-gated `run_state_audit()` entrypoint checks all 10 logical invariants and emits a `StateInconsistenciesDetected` event with stable machine-readable identifiers. This is designed for:
+
+- **Scheduled compliance audits** (e.g., daily at 00:00 UTC, weekly for critical instances)
+- **Incident investigation** (operator-initiated when anomalies are suspected)
+- **Governance-triggered verification** (block votes to audit after contested settlement)
+
+**Usage:**
+
+```bash
+# Call the admin-gated audit
+stellar contract invoke \
+  --source-account ADMIN_ACCOUNT \
+  --rpc-url https://soroban-testnet.stellar.org \
+  --network-passphrase "Test SDF Network ; September 2015" \
+  --contract-id C1234...ABCD \
+  -- run_state_audit
+
+# Event emitted on-chain:
+# StateInconsistenciesDetected {
+#   invoice_id: "INV001",
+#   report: { 
+#     failed_check_count: 1,
+#     failed_check_identifiers: ["fd_exc"],
+#     ... (all 10 boolean flags)
+#   }
+# }
+```
+
+Index this event and correlate the returned identifiers with the remediation table below.
+
+### Read-Only Detector (No Permissions Required)
+
+`detect_state_inconsistencies()` performs the same checks but emits **no events** and requires **no authorization**. Use this for:
+
+- Frequent polling (safe to call in loops)
+- Off-chain monitoring without on-chain footprint
+- Diagnostic queries during incident response
+
+Both getters return the same `StateInconsistencyReport` with stable identifiers, ensuring off-chain tools and on-chain events use the same classification.
+
+### State Inconsistency Identifiers & Remediation
+
+Each of the 10 invariant checks has a stable 6–7 character symbol identifier. Use this table to triage and act:
+
+| Identifier | Check | Condition | Severity | Remediation |
+|-----------|-------|-----------|----------|-----------|
+| **st_pre** | settled_before_maturity_lock | `status == 2` AND `maturity > 0` AND `now < maturity` | 🔴 Critical | Escalate to governance; verify contract settlement logic and manual state edits |
+| **inv_st** | invalid_status_value | `status > 4` | 🔴 Critical | Storage corruption; escalate to infrastructure; do not proceed until root cause identified |
+| **inv_am** | invalid_funding_amounts | `funding_target <= 0` OR `amount <= 0` | 🔴 Critical | Immutable fields corrupted; escalate immediately; do not allow further operations |
+| **fn_no** | no_funders_advanced_status | `unique_funder_count == 0` AND `status >= 1` | 🔴 Critical | Investor records lost; cross-check with historical events; escalate to governance |
+| **sn_mis** | snapshot_missing_post_funded | No snapshot AND `status >= 2` (settled) | 🔴 Critical | Funding close data missing; verify contract version and settlement flow |
+| **fd_exc** | funded_exceeds_target_stale | `funded_amount > funding_target` AND `status == 0` | 🟡 Medium | Expected if SME initiates settlement immediately; verify settlement log; advance status if appropriate |
+| **fd_zero** | funded_zero_status_advanced | `funded_amount == 0` AND `status >= 1` | 🟡 Medium | Unusual but can occur if archived without investors; verify investor claim records |
+| **sn_pre** | snapshot_exists_not_funded | Snapshot exists AND `status < 1` | 🟡 Medium | Benign (extra data, not data loss); may indicate status reset; re-advance to funded if needed |
+| **fd_pos** | funded_positive_status_open | `funded_amount > 0` AND `status == 0` | 🟢 Low | Normal during active fundraising phase; not an error |
+| **fn_ex** | funders_exist_status_open | `unique_funder_count > 0` AND `status == 0` | 🟢 Low | Normal during active fundraising phase; not an error |
+
+**Operator decision tree:**
+
+```
+run_state_audit() returns report with failed_check_count > 0
+
+├─ Check severity (Critical / Medium / Low)
+│
+├─ CRITICAL identifiers present?
+│  ├─ YES → Page on-call immediately
+│  │      → Retrieve full escrow state via get_escrow_summary()
+│  │      → Verify contract code path that led to this state
+│  │      → If legitimate (e.g., admin override), document decision
+│  │      → If accidental, escalate to governance for state reversal
+│  │
+│  └─ NO  → Continue to Medium checks
+│
+├─ MEDIUM identifiers present?
+│  ├─ YES → Create incident ticket
+│  │      → Review recent state transition events (funding, settlement, claims)
+│  │      → Verify settlement flow in settlement.rs
+│  │      → If transient (e.g., just reached funding target), expect auto-advance
+│  │      → If stale, escalate for investigation
+│  │
+│  └─ NO  → Continue to Low checks
+│
+└─ LOW identifiers present?
+   └─ Not an error; log for observability; continue normal operations
+```
+
+### Integration with Compliance & Monitoring
+
+**For Datadog / Splunk / ELK:**
+
+Index the `StateInconsistenciesDetected` event with a `failed_check_count > 0` filter. Alert on:
+- Any CRITICAL identifier
+- Multiple MEDIUM identifiers in a single audit
+- Same identifier appearing 2+ times across different escrow instances
+
+**For Governance:**
+
+Before approving any critical state changes (e.g., cancel, archive, withdraw after dispute), call `run_state_audit()` and attach the results to the proposal. This provides an on-chain audit trail.
+
+**Example governance proposal:**
+
+```
+Proposal: Approve withdrawal of escrow INV001 to SME following disputed settlement claim.
+
+Pre-approval attestation:
+1. Call run_state_audit() ← Verify no critical inconsistencies
+   Report: failed_check_count = 0 ✓
+2. Call get_escrow_summary() ← Confirm status and legal hold
+   Status: 2 (settled), Legal hold: false ✓
+3. Verify claims history via SDK ← Ensure all investor claims processed
+   Claimed: 50/50 unique funders ✓
+
+Approved for withdrawal by governance vote #1234.
+```
+
+---
+
+## 10. Security notes for operators (formerly §9)
 
 ### Token economics (out of scope)
 
@@ -676,7 +798,7 @@ first implementing the migration path.
 
 ---
 
-## 10. Version compatibility matrix
+## 11. Version compatibility matrix
 
 | WASM version (SCHEMA_VERSION) | Can read data from | Notes |
 |-------------------------------|-------------------|-------|
@@ -687,7 +809,7 @@ first implementing the migration path.
 
 ---
 
-## 11. Glossary
+## 12. Glossary
 
 | Term | Meaning in this context |
 |------|------------------------|
