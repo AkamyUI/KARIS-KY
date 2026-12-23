@@ -232,34 +232,36 @@ fn test_max_per_investor_cap_blocks_excess_principal() {
 }
 
 #[test]
-#[should_panic]
-fn test_init_zero_max_per_investor_panics() {
+fn test_init_max_per_investor_rejects_non_positive_values_with_typed_error() {
     let env = Env::default();
     env.mock_all_auths();
     let client = deploy(&env);
     let admin = Address::generate(&env);
     let sme = Address::generate(&env);
 
-    client.init(
-        &admin,
-        &String::from_str(&env, "CAP_TEST7"),
-        &sme,
-        &100_000_000_000i128,
-        &800i64,
-        &0u64,
-        &Address::generate(&env),
-        &None,
-        &Address::generate(&env),
-        &None,
-        &None,
-        &Some(2u32),
-        &Some(0i128),
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-    );
+    for max_per_investor in [0i128, -1i128] {
+        let result = client.try_init(
+            &admin,
+            &String::from_str(&env, "CAP_TEST7"),
+            &sme,
+            &100_000_000_000i128,
+            &800i64,
+            &0u64,
+            &Address::generate(&env),
+            &None,
+            &Address::generate(&env),
+            &None,
+            &None,
+            &Some(2u32),
+            &Some(max_per_investor),
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+        );
+        assert_contract_error(result, EscrowError::MaxPerInvestorNotPositive);
+    }
 }
 
 #[test]
@@ -549,34 +551,36 @@ fn test_unique_investor_cap_existing_investor_follow_on_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "MinContributionNotPositive")]
-fn test_init_min_contribution_not_positive_panics() {
+fn test_init_min_contribution_rejects_non_positive_values_with_typed_error() {
     let env = Env::default();
     env.mock_all_auths();
     let client = deploy(&env);
     let admin = Address::generate(&env);
     let sme = Address::generate(&env);
 
-    client.init(
-        &admin,
-        &String::from_str(&env, "CAP_BOUND_INIT1"),
-        &sme,
-        &100_000_000_000i128,
-        &800i64,
-        &0u64,
-        &Address::generate(&env),
-        &None,
-        &Address::generate(&env),
-        &None,
-        &Some(0i128),
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-    );
+    for min_contribution in [0i128, -1i128] {
+        let result = client.try_init(
+            &admin,
+            &String::from_str(&env, "CAP_BOUND_INIT1"),
+            &sme,
+            &100_000_000_000i128,
+            &800i64,
+            &0u64,
+            &Address::generate(&env),
+            &None,
+            &Address::generate(&env),
+            &None,
+            &Some(min_contribution),
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+        );
+        assert_contract_error(result, EscrowError::MinContributionNotPositive);
+    }
 }
 
 #[test]

@@ -17,8 +17,8 @@ The original design relied on off-chain reconciliation to ensure sweeps only tou
 
 `sweep_terminal_dust(amount)` transfers `min(amount, balance, sweep_ceiling)` of the bound funding token to the immutable treasury address. Guards:
 
-1. `status` must be `2` (settled), `3` (withdrawn), or `4` (cancelled) — open/funded escrows are rejected.
-2. `amount <= sweep_ceiling` — caps blast radius per call. The ceiling is **decimals-aware** (see below) and never exceeds the absolute backstop `MAX_DUST_SWEEP_AMOUNT` (100,000,000 base units).
+1. `status` must be terminal: `2` (settled), `3` (withdrawn), `4` (cancelled), or `5` (archived) — open/funded escrows are rejected.
+2. `amount <= MAX_DUST_SWEEP_AMOUNT` (100,000,000 base units) — caps blast radius per call.
 3. Legal hold blocks the sweep.
 4. Treasury auth required.
 5. **Liability floor:** the sweep is rejected if it would reduce the contract balance below outstanding investor liabilities.
@@ -59,14 +59,14 @@ Rejection code remains [`EscrowError::SweepAmountExceedsMax`] (code 32).
 
 ### Liability floor invariant
 
-The floor only applies in **cancelled (status 4)** escrows, where `refund` is the on-chain redemption path. In settled (2) and withdrawn (3) states, disbursement is off-chain and `distributed_principal` stays `0`, so the floor is not applicable.
+The floor applies in terminal states 2–5. It uses `distributed_principal` to protect principal already owed to investors who have not yet received payment; archival does not disable this balance-safety check.
 
 ```
 outstanding = funded_amount - distributed_principal
-assert balance - sweep_amt >= outstanding   [only when status == 4]
+assert balance - sweep_amt >= outstanding   [statuses 2, 3, 4, and 5]
 ```
 
-`DataKey::DistributedPrincipal` is a running total incremented atomically by `refund` each time an investor's principal is returned. This makes the invariant computable on-chain without iterating over all investor addresses.
+`DataKey::DistributedPrincipal` is a running total incremented atomically by investor claims, withdrawals, and refunds. This makes the invariant computable on-chain without iterating over all investor addresses.
 
 - In a **settled** or **withdrawn** escrow, `funded_amount` reflects the total principal committed. If the integration has not yet disbursed principal off-chain, `distributed_principal` remains `0` and `outstanding == funded_amount`. The sweep is blocked until the balance genuinely exceeds liabilities.
 - In a **cancelled** escrow, each `refund` call increments `distributed_principal`, reducing `outstanding`. Once all investors are refunded, `outstanding == 0` and any remaining balance is true dust.

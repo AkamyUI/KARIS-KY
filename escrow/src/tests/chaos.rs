@@ -392,7 +392,7 @@ fn chaos_ledger_clock_skew_claim_lock_respected() {
 /// Verified invariants:
 /// - Escrow status == 4 (Cancelled) after `cancel_funding`.
 /// - First `refund()` succeeds.
-/// - Second `refund()` fails with `NoContributionToRefund`.
+/// - Second `refund()` fails with `InvestorAlreadyRefunded`.
 #[test]
 fn chaos_simultaneous_fund_and_cancel_ordering() {
     let env = Env::default();
@@ -450,5 +450,5 @@ fn chaos_simultaneous_fund_and_cancel_ordering() {
 
     // Second refund must fail.
     let second_refund = client.try_refund(&investor);
-    super::assert_contract_error(second_refund, EscrowError::NoContributionToRefund);
+    super::assert_contract_error(second_refund, EscrowError::InvestorAlreadyRefunded);
 }

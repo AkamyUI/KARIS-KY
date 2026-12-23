@@ -979,7 +979,7 @@ fn init_with_valid_guardian_succeeds() {
     assert_eq!(escrow.sme_address, sme);
 }
 
-/// Test two-phase legal hold flow: guardian proposes, admin confirms.
+/// Test two-phase legal hold flow: admin proposes, guardian confirms.
 #[test]
 fn propose_and_confirm_legal_hold_succeeds() {
     let env = Env::default();
@@ -1008,11 +1008,11 @@ fn propose_and_confirm_legal_hold_succeeds() {
         &Some(guardian.clone()),
     );
     
-    // Guardian proposes the hold
-    client.propose_legal_hold(&String::from_str(&env, "suspected fraud"));
+    // Admin proposes the hold.
+    client.propose_legal_hold(&admin);
     
-    // Admin confirms the hold
-    client.confirm_legal_hold();
+    // Guardian confirms the hold.
+    client.confirm_legal_hold(&guardian);
     
     // Verify that the hold is now active
     assert!(client.get_legal_hold());
@@ -1050,12 +1050,12 @@ fn non_guardian_cannot_propose_legal_hold() {
     
     // Non-guardian tries to propose (should panic due to auth failure)
     env.mock_auths(&[]);
-    client.propose_legal_hold(&String::from_str(&env, "suspected fraud"));
+    client.propose_legal_hold(&admin);
 }
 
 /// Test that without guardian, admin can directly propose and confirm.
 #[test]
-fn without_guardian_admin_can_propose_and_confirm() {
+fn without_guardian_admin_can_set_hold_directly() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
     let token = Address::generate(&env);
@@ -1081,11 +1081,8 @@ fn without_guardian_admin_can_propose_and_confirm() {
         &None, // No guardian
     );
     
-    // Admin proposes the hold (since there's no guardian)
-    client.propose_legal_hold(&String::from_str(&env, "compliance check"));
-    
-    // Admin confirms the hold
-    client.confirm_legal_hold();
+    // Without a guardian, the admin uses the direct hold entrypoint.
+    client.set_legal_hold(&true, &String::from_str(&env, "compliance check"));
     
     // Verify that the hold is now active
     assert!(client.get_legal_hold());
@@ -1122,9 +1119,9 @@ fn legal_hold_blocks_fund_after_confirm() {
         &Some(guardian),
     );
     
-    // Guardian proposes, admin confirms
-    client.propose_legal_hold(&String::from_str(&env, "investigation"));
-    client.confirm_legal_hold();
+    // Admin proposes, guardian confirms.
+    client.propose_legal_hold(&admin);
+    client.confirm_legal_hold(&guardian);
     
     // Verify hold is active
     assert!(client.get_legal_hold());

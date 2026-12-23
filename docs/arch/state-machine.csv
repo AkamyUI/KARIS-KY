@@ -1,0 +1,163 @@
+status,status_name,action,result,error_code,error_name,notes
+0,open,fund,allowed,,,Funding can advance to funded when the target is met
+1,funded,fund,error,103,EscrowNotOpenForFunding,Funding is closed
+2,settled,fund,error,103,EscrowNotOpenForFunding,Funding is closed
+3,withdrawn,fund,error,103,EscrowNotOpenForFunding,Funding is closed
+4,cancelled,fund,error,103,EscrowNotOpenForFunding,Funding is closed
+5,archived,fund,error,103,EscrowNotOpenForFunding,Funding is closed
+0,open,fund_with_commitment,allowed,,,First-deposit funding follows the open-only funding status gate.
+1,funded,fund_with_commitment,error,103,EscrowNotOpenForFunding,First-deposit funding follows the open-only funding status gate.
+2,settled,fund_with_commitment,error,103,EscrowNotOpenForFunding,First-deposit funding follows the open-only funding status gate.
+3,withdrawn,fund_with_commitment,error,103,EscrowNotOpenForFunding,First-deposit funding follows the open-only funding status gate.
+4,cancelled,fund_with_commitment,error,103,EscrowNotOpenForFunding,First-deposit funding follows the open-only funding status gate.
+5,archived,fund_with_commitment,error,103,EscrowNotOpenForFunding,First-deposit funding follows the open-only funding status gate.
+0,open,batch_fund,allowed,,,Batch deposits are valid only while open
+1,funded,batch_fund,error,103,EscrowNotOpenForFunding,Batch deposits are closed
+2,settled,batch_fund,error,103,EscrowNotOpenForFunding,Batch deposits are closed
+3,withdrawn,batch_fund,error,103,EscrowNotOpenForFunding,Batch deposits are closed
+4,cancelled,batch_fund,error,103,EscrowNotOpenForFunding,Batch deposits are closed
+5,archived,batch_fund,error,103,EscrowNotOpenForFunding,Batch deposits are closed
+0,open,update_funding_target,allowed,,,Target may be changed while open
+1,funded,update_funding_target,error,73,TargetUpdateNotOpen,Target is immutable after funding
+2,settled,update_funding_target,error,73,TargetUpdateNotOpen,Target is immutable after funding
+3,withdrawn,update_funding_target,error,73,TargetUpdateNotOpen,Target is immutable after funding
+4,cancelled,update_funding_target,error,73,TargetUpdateNotOpen,Target is immutable after funding
+5,archived,update_funding_target,error,73,TargetUpdateNotOpen,Target is immutable after funding
+0,open,lower_max_unique_investors,allowed,,,An existing cap may be lowered while open
+1,funded,lower_max_unique_investors,error,75,CapLowerNotOpen,Cap changes are closed
+2,settled,lower_max_unique_investors,error,75,CapLowerNotOpen,Cap changes are closed
+3,withdrawn,lower_max_unique_investors,error,75,CapLowerNotOpen,Cap changes are closed
+4,cancelled,lower_max_unique_investors,error,75,CapLowerNotOpen,Cap changes are closed
+5,archived,lower_max_unique_investors,error,75,CapLowerNotOpen,Cap changes are closed
+0,open,update_maturity,allowed,,,Maturity may be changed while open
+1,funded,update_maturity,error,79,MaturityUpdateNotOpen,Maturity is immutable after funding
+2,settled,update_maturity,error,79,MaturityUpdateNotOpen,Maturity is immutable after funding
+3,withdrawn,update_maturity,error,79,MaturityUpdateNotOpen,Maturity is immutable after funding
+4,cancelled,update_maturity,error,79,MaturityUpdateNotOpen,Maturity is immutable after funding
+5,archived,update_maturity,error,79,MaturityUpdateNotOpen,Maturity is immutable after funding
+0,open,cancel_funding,allowed,,,Admin can cancel open funding
+1,funded,cancel_funding,error,141,CancelFundingNotOpen,Funding can no longer be cancelled
+2,settled,cancel_funding,error,141,CancelFundingNotOpen,Funding can no longer be cancelled
+3,withdrawn,cancel_funding,error,141,CancelFundingNotOpen,Funding can no longer be cancelled
+4,cancelled,cancel_funding,error,141,CancelFundingNotOpen,Funding can no longer be cancelled
+5,archived,cancel_funding,error,141,CancelFundingNotOpen,Funding can no longer be cancelled
+0,open,partial_settle,allowed,,,SME or settlement-authorized admin may close open funding early
+1,funded,partial_settle,error,220,PartialSettleNotOpen,Partial close is only available while open
+2,settled,partial_settle,error,220,PartialSettleNotOpen,Partial close is only available while open
+3,withdrawn,partial_settle,error,220,PartialSettleNotOpen,Partial close is only available while open
+4,cancelled,partial_settle,error,220,PartialSettleNotOpen,Partial close is only available while open
+5,archived,partial_settle,error,220,PartialSettleNotOpen,Partial close is only available while open
+0,open,settle,error,121,SettlementNotFunded,Funding must be complete before settlement
+1,funded,settle,allowed,,,SME may settle when maturity and other gates permit
+2,settled,settle,error,121,SettlementNotFunded,Settlement is final
+3,withdrawn,settle,error,121,SettlementNotFunded,Withdrawal and settlement are exclusive
+4,cancelled,settle,error,121,SettlementNotFunded,Cancelled funding cannot settle
+5,archived,settle,error,121,SettlementNotFunded,Archived funding cannot settle
+0,open,withdraw,error,124,WithdrawalNotFunded,Funding must be complete before withdrawal
+1,funded,withdraw,allowed,,,SME may withdraw funded liquidity
+2,settled,withdraw,error,124,WithdrawalNotFunded,Settlement and withdrawal are exclusive
+3,withdrawn,withdraw,error,124,WithdrawalNotFunded,Withdrawal is final
+4,cancelled,withdraw,error,124,WithdrawalNotFunded,Cancelled funding cannot be withdrawn
+5,archived,withdraw,error,124,WithdrawalNotFunded,Archived funding cannot be withdrawn
+0,open,claim_investor_payout,error,127,InvestorClaimNotSettled,A contribution is required; payout is not yet claimable
+1,funded,claim_investor_payout,error,127,InvestorClaimNotSettled,A contribution is required; payout is not yet claimable
+2,settled,claim_investor_payout,allowed,,,Investor may claim a settled payout
+3,withdrawn,claim_investor_payout,error,127,InvestorClaimNotSettled,No settlement payout exists
+4,cancelled,claim_investor_payout,error,127,InvestorClaimNotSettled,Cancelled principal is recovered through refund
+5,archived,claim_investor_payout,error,127,InvestorClaimNotSettled,Archived escrow has no claimable payout
+0,open,claim_payout_as_delegate,error,127,InvestorClaimNotSettled,Delegated payout follows the investor claim status gate.
+1,funded,claim_payout_as_delegate,error,127,InvestorClaimNotSettled,Requires a recorded partial settlement amount; this fixture has none.
+2,settled,claim_payout_as_delegate,allowed,,,Delegated payout follows the investor claim status gate.
+3,withdrawn,claim_payout_as_delegate,error,127,InvestorClaimNotSettled,Delegated payout follows the investor claim status gate.
+4,cancelled,claim_payout_as_delegate,error,127,InvestorClaimNotSettled,Delegated payout follows the investor claim status gate.
+5,archived,claim_payout_as_delegate,error,127,InvestorClaimNotSettled,Delegated payout follows the investor claim status gate.
+0,open,batch_claim_investor_payouts,error,127,InvestorClaimNotSettled,Batch payouts require a settled escrow
+1,funded,batch_claim_investor_payouts,error,127,InvestorClaimNotSettled,Batch payouts require a settled escrow
+2,settled,batch_claim_investor_payouts,allowed,,,Claimable investors are processed in one atomic call
+3,withdrawn,batch_claim_investor_payouts,error,127,InvestorClaimNotSettled,Batch payouts require a settled escrow
+4,cancelled,batch_claim_investor_payouts,error,127,InvestorClaimNotSettled,Batch payouts require a settled escrow
+5,archived,batch_claim_investor_payouts,error,127,InvestorClaimNotSettled,Batch payouts require a settled escrow
+0,open,notify_settlement,error,127,InvestorClaimNotSettled,Settlement notifier requires settled status.
+1,funded,notify_settlement,error,127,InvestorClaimNotSettled,Settlement notifier requires settled status.
+2,settled,notify_settlement,allowed,,,Settlement notifier requires settled status.
+3,withdrawn,notify_settlement,error,127,InvestorClaimNotSettled,Settlement notifier requires settled status.
+4,cancelled,notify_settlement,error,127,InvestorClaimNotSettled,Settlement notifier requires settled status.
+5,archived,notify_settlement,error,127,InvestorClaimNotSettled,Settlement notifier requires settled status.
+0,open,refund,error,142,RefundNotCancelled,Only cancelled escrows can be refunded
+1,funded,refund,error,142,RefundNotCancelled,Only cancelled escrows can be refunded
+2,settled,refund,error,142,RefundNotCancelled,Only cancelled escrows can be refunded
+3,withdrawn,refund,error,142,RefundNotCancelled,Only cancelled escrows can be refunded
+4,cancelled,refund,allowed,,,Investor can refund recorded principal once
+5,archived,refund,error,142,RefundNotCancelled,Archiving closes the refund entrypoint
+0,open,archive_escrow,error,214,ArchiveNotTerminal,Only terminal states can be archived
+1,funded,archive_escrow,error,214,ArchiveNotTerminal,Funding must first be settled withdrawn or cancelled
+2,settled,archive_escrow,allowed,,,All investor payouts must already be claimed
+3,withdrawn,archive_escrow,allowed,,,Withdrawn escrow has no outstanding payout
+4,cancelled,archive_escrow,allowed,,,Cancelled escrow may be archived
+5,archived,archive_escrow,allowed,,,Archiving is idempotent
+0,open,clone_settled_escrow,error,216,CloneNotSettled,Template escrow must be settled.
+1,funded,clone_settled_escrow,error,216,CloneNotSettled,Template escrow must be settled.
+2,settled,clone_settled_escrow,allowed,,,Template escrow must be settled.
+3,withdrawn,clone_settled_escrow,error,216,CloneNotSettled,Template escrow must be settled.
+4,cancelled,clone_settled_escrow,error,216,CloneNotSettled,Template escrow must be settled.
+5,archived,clone_settled_escrow,error,216,CloneNotSettled,Template escrow must be settled.
+0,open,sweep_terminal_dust,error,33,DustSweepNotTerminal,Dust may be swept only after a terminal state
+1,funded,sweep_terminal_dust,error,33,DustSweepNotTerminal,Dust may be swept only after a terminal state
+2,settled,sweep_terminal_dust,allowed,,,Requires treasury auth and available balance
+3,withdrawn,sweep_terminal_dust,allowed,,,Requires treasury auth and available balance
+4,cancelled,sweep_terminal_dust,allowed,,,Outstanding refund liabilities remain protected
+5,archived,sweep_terminal_dust,allowed,,,Requires treasury auth and available balance
+0,open,reinvest_yield,error,221,ReinvestSourceEscrowNotSettled,Source must be settled
+1,funded,reinvest_yield,error,221,ReinvestSourceEscrowNotSettled,Source must be settled
+2,settled,reinvest_yield,allowed,,,Requires accrued yield and a funding target
+3,withdrawn,reinvest_yield,error,221,ReinvestSourceEscrowNotSettled,Source must be settled
+4,cancelled,reinvest_yield,error,221,ReinvestSourceEscrowNotSettled,Source must be settled
+5,archived,reinvest_yield,error,221,ReinvestSourceEscrowNotSettled,Source must be settled
+0,open,reinvest_target_status,allowed,,,Target escrow must be open or funded.
+1,funded,reinvest_target_status,allowed,,,Target escrow must be open or funded.
+2,settled,reinvest_target_status,error,222,ReinvestTargetEscrowNotFunding,Target escrow must be open or funded.
+3,withdrawn,reinvest_target_status,error,222,ReinvestTargetEscrowNotFunding,Target escrow must be open or funded.
+4,cancelled,reinvest_target_status,error,222,ReinvestTargetEscrowNotFunding,Target escrow must be open or funded.
+5,archived,reinvest_target_status,error,222,ReinvestTargetEscrowNotFunding,Target escrow must be open or funded.
+0,open,rotate_beneficiary,allowed,,,Beneficiary may be rotated before settlement
+1,funded,rotate_beneficiary,allowed,,,Beneficiary may be rotated before settlement
+2,settled,rotate_beneficiary,error,161,RotationNotOpen,Beneficiary is immutable after settlement
+3,withdrawn,rotate_beneficiary,error,161,RotationNotOpen,Beneficiary is immutable after settlement
+4,cancelled,rotate_beneficiary,error,161,RotationNotOpen,Beneficiary is immutable after settlement
+5,archived,rotate_beneficiary,error,161,RotationNotOpen,Beneficiary is immutable after settlement
+0,open,record_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+1,funded,record_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+2,settled,record_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+3,withdrawn,record_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+4,cancelled,record_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+5,archived,record_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+0,open,update_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+1,funded,update_sme_collateral_commitment,allowed,,,Initial record is allowed; replacement is restricted to open/funded.
+2,settled,update_sme_collateral_commitment,error,63,CollateralUpdateAfterSettlement,Replacing an existing record is blocked after settlement.
+3,withdrawn,update_sme_collateral_commitment,error,63,CollateralUpdateAfterSettlement,Replacing an existing record is blocked after settlement.
+4,cancelled,update_sme_collateral_commitment,error,63,CollateralUpdateAfterSettlement,Replacing an existing record is blocked after settlement.
+5,archived,update_sme_collateral_commitment,error,63,CollateralUpdateAfterSettlement,Replacing an existing record is blocked after settlement.
+0,open,set_legal_hold,allowed,,,A hold may be set before the terminal lifecycle
+1,funded,set_legal_hold,allowed,,,A hold may be set before the terminal lifecycle
+2,settled,set_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Holds cannot be added to terminal escrows
+3,withdrawn,set_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Holds cannot be added to terminal escrows
+4,cancelled,set_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Holds cannot be added to terminal escrows
+5,archived,set_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Holds cannot be added to terminal escrows
+0,open,propose_legal_hold,allowed,,,Guardian hold workflow is restricted to open or funded escrow.
+1,funded,propose_legal_hold,allowed,,,Guardian hold workflow is restricted to open or funded escrow.
+2,settled,propose_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+3,withdrawn,propose_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+4,cancelled,propose_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+5,archived,propose_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+0,open,confirm_legal_hold,allowed,,,Guardian hold workflow is restricted to open or funded escrow.
+1,funded,confirm_legal_hold,allowed,,,Guardian hold workflow is restricted to open or funded escrow.
+2,settled,confirm_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+3,withdrawn,confirm_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+4,cancelled,confirm_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+5,archived,confirm_legal_hold,error,154,LegalHoldSetOnTerminalEscrow,Guardian hold workflow is restricted to open or funded escrow.
+0,open,fund_batch,allowed,,,Deprecated alias delegates to the canonical batch funding status gate.
+1,funded,fund_batch,error,103,EscrowNotOpenForFunding,Deprecated alias delegates to the canonical batch funding status gate.
+2,settled,fund_batch,error,103,EscrowNotOpenForFunding,Deprecated alias delegates to the canonical batch funding status gate.
+3,withdrawn,fund_batch,error,103,EscrowNotOpenForFunding,Deprecated alias delegates to the canonical batch funding status gate.
+4,cancelled,fund_batch,error,103,EscrowNotOpenForFunding,Deprecated alias delegates to the canonical batch funding status gate.
+5,archived,fund_batch,error,103,EscrowNotOpenForFunding,Deprecated alias delegates to the canonical batch funding status gate.

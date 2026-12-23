@@ -139,4 +139,4 @@ export const SCHEMA_VERSION = 8;
  * Contract interface version.
  * When this changes, all client implementations must be regenerated.
  */
-export const CONTRACT_INTERFACE_VERSION = 1;
+export const CONTRACT_INTERFACE_VERSION = 2;

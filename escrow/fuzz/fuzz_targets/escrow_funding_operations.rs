@@ -25,8 +25,8 @@ struct FuzzerInput {
     yield_bps: u32,
     /// Maturity timestamp
     maturity: u64,
-    /// Investor funding amounts (up to 10 investors, each [0, 10_000_000])
-    investor_amounts: Vec<u64>,
+    /// Investor amounts include zero and negative values to exercise typed guards.
+    investor_amounts: Vec<i128>,
     /// Whether to attempt settlement after funding
     attempt_settlement: bool,
 }
@@ -93,9 +93,16 @@ fuzz_target!(|input: FuzzerInput| {
     let mut total_funded: i128 = 0;
     let mut funder_count: u32 = 0;
 
-    // Attempt to fund with various amounts
-    for (idx, &amount_u64) in input.investor_amounts.iter().take(10).enumerate() {
-        let fund_amount = std::cmp::max(1u64, amount_u64 % 100_000_000) as i128;
+    // Always exercise both invalid boundaries, alongside fuzzed amounts.
+    let mut investor_amounts = std::vec![0i128, -1i128];
+    investor_amounts.extend(input.investor_amounts.into_iter().take(8));
+
+    for amount in investor_amounts {
+        let fund_amount = if amount > 0 {
+            amount % 100_000_000 + 1
+        } else {
+            amount
+        };
 
         let investor = Address::generate(&env);
 
@@ -103,6 +110,17 @@ fuzz_target!(|input: FuzzerInput| {
         let fund_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             LiquifactEscrow::fund(&env, investor.clone(), fund_amount)
         }));
+
+        if fund_amount <= 0 {
+            assert!(
+                fund_result.is_err(),
+                "non-positive funding amount unexpectedly succeeded"
+            );
+            let escrow = LiquifactEscrow::get_escrow(env.clone());
+            assert_eq!(escrow.funded_amount, total_funded);
+            assert_eq!(escrow.status, if total_funded >= funding_target { 1 } else { 0 });
+            continue;
+        }
 
         match fund_result {
             Ok(_) => {
@@ -181,8 +199,8 @@ fuzz_target!(|input: FuzzerInput| {
         "INVARIANT VIOLATION: SME address changed"
     );
     assert!(
-        final_escrow.status <= 4,
-        "INVARIANT VIOLATION: status ({}) outside valid range [0, 4]",
+        final_escrow.status <= 5,
+        "INVARIANT VIOLATION: status ({}) outside valid range [0, 5]",
         final_escrow.status
     );
 });

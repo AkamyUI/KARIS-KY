@@ -7,7 +7,7 @@
     "package": "karis_ky_escrow",
     "description": "Holds investor funds for an invoice until settlement on Stellar Soroban",
     "schema_version": 8,
-    "interface_version": 1
+    "interface_version": 2
   },
   "entrypoints": [
     {
@@ -442,7 +442,7 @@
         { "name": "funded_amount", "type": "i128", "description": "Running total of investor principal" },
         { "name": "yield_bps", "type": "i64", "description": "Base annualized yield in basis points" },
         { "name": "maturity", "type": "u64", "description": "Ledger timestamp; 0 = no maturity gate" },
-        { "name": "status", "type": "u32", "description": "0=open, 1=funded, 2=settled, 3=withdrawn, 4=cancelled" },
+        { "name": "status", "type": "u32", "description": "0=open, 1=funded, 2=settled, 3=withdrawn, 4=cancelled, 5=archived" },
         { "name": "guardian", "type": "Option<Address>", "description": "Optional independent legal-hold confirmation authority" }
       ]
     },
@@ -478,7 +478,8 @@
       "fields": [
         { "name": "asset", "type": "Symbol", "description": "Off-chain asset symbol" },
         { "name": "amount", "type": "i128", "description": "Reported collateral amount" },
-        { "name": "recorded_at", "type": "u64", "description": "Ledger timestamp when recorded" }
+        { "name": "recorded_at", "type": "u64", "description": "Ledger timestamp when first recorded" },
+        { "name": "updated_at", "type": "u64", "description": "Ledger timestamp of the most recent update" }
       ]
     },
     "ErrorDiagnostic": {
@@ -511,11 +512,27 @@
         { "name": "attestation_append_log", "type": "Vec<BytesN<32>>", "description": "Attestation audit log (empty array when unset)" },
         { "name": "sme_collateral_commitment", "type": "Option<SmeCollateralCommitment>", "description": "SME collateral metadata (null when never recorded)" }
       ]
+    },
+    "StateInconsistencyReport": {
+      "description": "Boolean invariant flags returned by detect_state_inconsistencies",
+      "fields": [
+        { "name": "funded_exceeds_target_stale", "type": "bool", "description": "Funding exceeds target while status remains open" },
+        { "name": "funded_positive_status_open", "type": "bool", "description": "Positive funding is recorded while status is open" },
+        { "name": "funded_zero_status_advanced", "type": "bool", "description": "Zero funding is recorded while status has advanced" },
+        { "name": "funders_exist_status_open", "type": "bool", "description": "Funder records exist while status is open" },
+        { "name": "no_funders_advanced_status", "type": "bool", "description": "No funder records exist while status has advanced" },
+        { "name": "snapshot_exists_not_funded", "type": "bool", "description": "Funding close snapshot exists before funded status" },
+        { "name": "snapshot_missing_post_funded", "type": "bool", "description": "Funding close snapshot is missing after funding" },
+        { "name": "settled_before_maturity_lock", "type": "bool", "description": "Settlement occurred before maturity" },
+        { "name": "invalid_funding_amounts", "type": "bool", "description": "Stored funding amounts violate amount invariants" },
+        { "name": "invalid_status_value", "type": "bool", "description": "Stored status is outside the recognized values" },
+        { "name": "refund_without_cancellation", "type": "bool", "description": "Refund markers exist without recorded cancellation context" }
+      ]
     }
   },
   "constants": {
     "SCHEMA_VERSION": { "value": 8, "type": "u32", "description": "Current on-chain storage schema version" },
-    "CONTRACT_INTERFACE_VERSION": { "value": 1, "type": "u32", "description": "Public entrypoint ABI surface version" },
+    "CONTRACT_INTERFACE_VERSION": { "value": 2, "type": "u32", "description": "Public entrypoint ABI surface version" },
     "MAX_INVOICE_ID_STRING_LEN": { "value": 32, "type": "u32", "description": "Max UTF-8 byte length for invoice_id string; must be 1..=32 ASCII characters from [A-Za-z0-9_]" },
     "MAX_ATTESTATION_APPEND_ENTRIES": { "value": 32, "type": "u32", "description": "Max attestation append log entries" },
     "MAX_INVESTOR_ALLOWLIST_BATCH": { "value": 32, "type": "u32", "description": "Max allowlist batch mutation size" },
@@ -535,10 +552,11 @@
       "migration": { "range": "90-93", "description": "migrate version checks and replay protection" },
       "funding": { "range": "100-111", "description": "Investor deposits, batch funding, and contribution limits" },
       "settlement_payout": { "range": "120-129", "description": "Settle, withdraw, investor claims, payout math" },
-      "cancel_refund": { "range": "140-143", "description": "Cancel funding and investor refunds" },
+      "cancel_refund": { "range": "140-144", "description": "Cancel funding and investor refunds" },
       "legal_hold_clear": { "range": "150-152", "description": "Delayed compliance-hold lift workflow" },
       "legal_hold_activation": { "range": "207-213", "description": "Guardian-protected legal-hold activation" },
-      "beneficiary_rotation": { "range": "160-164", "description": "Governed SME rotation, admin handover, funding deadline" }
+      "beneficiary_rotation": { "range": "160-164", "description": "Governed SME rotation, admin handover, funding deadline" },
+      "lifecycle_guards": { "range": "214-224", "description": "Archival, clone, reinvestment, and settlement amount guards" }
     },
     "codes": {
       "1": "AmountMustBePositive",
@@ -619,6 +637,8 @@
       "141": "CancelFundingNotOpen",
       "142": "RefundNotCancelled",
       "143": "NoContributionToRefund",
+      "144": "InvestorAlreadyRefunded",
+      "184": "ReinvestAmountNotPositive",
       "150": "LegalHoldClearRequestMissing",
       "151": "LegalHoldClearNotReady",
       "152": "LegalHoldClearDelayOverflow",
@@ -629,6 +649,17 @@
       "211": "LegalHoldGuardianNotConfigured",
       "212": "LegalHoldAlreadyActive",
       "213": "LegalHoldGuardianSameAsAdmin",
+      "214": "ArchiveNotTerminal",
+      "215": "ArchiveBlockedByUnclaimedPayouts",
+      "216": "CloneNotSettled",
+      "217": "CloneAmountNotPositive",
+      "218": "InvalidFundingTarget",
+      "219": "LegalHoldBlocksMutation",
+      "220": "PartialSettleNotOpen",
+      "221": "ReinvestSourceEscrowNotSettled",
+      "222": "ReinvestTargetEscrowNotFunding",
+      "223": "SettlementNotPositive",
+      "224": "SettlementExceedsFunded",
       "160": "LegalHoldBlocksBeneficiaryRotation",
       "161": "RotationNotOpen",
       "162": "NewSmeSameAsCurrent",

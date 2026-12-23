@@ -72,6 +72,7 @@ mod properties_funding;
 mod read_only_invariant;
 mod secure_rng;
 mod settlement;
+mod state_machine_conformance;
 mod settle_gas_benchmark;
 mod sharding_aggregate_benchmark;
 mod storage_key_cost_benchmark;
@@ -326,18 +327,6 @@ fn test_escrow_error_codes_are_unique() {
         duplicates.is_empty(),
         "Found duplicate EscrowError discriminants: {:?}",
         duplicates
-    );
-}
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-        &None, // No max funding rate
-        &None, // No yield slippage threshold
-        &None, // No settlement notifier
-        &None, // No KYC provider
-        &None, // No admin roles
     );
 }
 
