@@ -331,3 +331,38 @@ catch it before the code reaches mainnet.
 - Reworking `settle` to be O(1) when auto-distribution is enabled (tracked
   separately).
 - Benchmarking `partial_settle` (covered by issue #22 docs).
+
+---
+
+## Treasury runbook: decimals-aware dust-sweep ceiling (issue #1041)
+
+`sweep_terminal_dust(amount)` now enforces a ceiling derived from the cached
+funding-token decimals instead of a raw integer bound:
+
+```text
+policy_ceiling    = 10^decimals / 1000
+effective_ceiling = min(max(policy_ceiling, 1), MAX_DUST_SWEEP_AMOUNT)
+```
+
+`MAX_DUST_SWEEP_AMOUNT` (100,000,000 base units) remains the absolute backstop.
+If `TokenMetadataCache` is absent, or `10^decimals` overflows `i128` (`decimals >= 39`),
+the effective ceiling is `MAX_DUST_SWEEP_AMOUNT`. Amounts above the ceiling fail with
+typed error code 32 (`SweepAmountExceedsMax`).
+
+| Funding token decimals | Effective per-call ceiling | Meaning |
+|---|---|---|
+| 7 (Stellar USDC) | 10,000 base units | 0.001 USDC |
+| 6 | 1,000 base units | 0.001 token |
+| 3 | 1 base unit | 0.001 token |
+| 0 | 1 base unit | minimum clamp |
+| 12+ | 100,000,000 base units | absolute backstop |
+
+Operator steps:
+
+1. Call `get_token_metadata_cache()` and confirm `decimals` matches the funding token.
+2. If the token contract was upgraded or decimals changed, call `revalidate_token_cache()`
+   (admin only) before computing the sweep amount.
+3. Sweep at or below the computed ceiling. The call still enforces treasury auth, terminal
+   status, legal-hold pause, and the liability floor.
+4. The sweep path performs one extra instance-storage read (`TokenMetadataCache`) per call.
+   No extra writes are performed.

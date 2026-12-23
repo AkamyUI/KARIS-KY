@@ -844,13 +844,12 @@ fn test_schema_v6_to_v7_additive_delegation_keys() {
 
 /// Test: v6→v7 compatibility with SME collateral commitment updates.
 ///
-/// v6→v7 keeps the `SmeCollateralCommitment` struct with `recorded_at` field.
+/// The current `SmeCollateralCommitment` stores both first-record and latest-update timestamps.
 /// This test verifies:
-/// 1. Old collateral commitments continue to be readable.
-/// 2. New commitments have the `recorded_at` field populated correctly.
-/// 3. Commitment replacement updates the timestamp.
+/// 1. New commitments populate both timestamp fields correctly.
+/// 2. Commitment replacement preserves `recorded_at` and advances `updated_at`.
 #[test]
-fn test_schema_v6_to_v7_collateral_commitment_updates() {
+fn test_collateral_commitment_timestamps_on_replacement() {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -868,7 +867,7 @@ fn test_schema_v6_to_v7_collateral_commitment_updates() {
 
     client.init(
         &admin,
-        &soroban_sdk::String::from_str(&env, "V6TOV7COLLATERAL"),
+        &soroban_sdk::String::from_str(&env, "COLLATERAL_TIMESTAMPS"),
         &sme,
         &100_000i128,
         &800i64,
@@ -896,22 +895,23 @@ fn test_schema_v6_to_v7_collateral_commitment_updates() {
     let commitment_v6_v7 = client.get_sme_collateral_commitment();
     assert!(
         commitment_v6_v7.is_some(),
-        "v6→v7: collateral commitment should be recorded"
+        "collateral commitment should be recorded"
     );
 
     let cc = commitment_v6_v7.expect("commitment");
     assert_eq!(
         cc.asset, asset_symbol,
-        "v6→v7: collateral asset should match"
+        "collateral asset should match"
     );
     assert_eq!(
         cc.amount, 50_000i128,
-        "v6→v7: collateral amount should match"
+        "collateral amount should match"
     );
     assert_eq!(
-        cc.recorded_at, 1000u32,
-        "v6→v7: collateral recorded_at should match ledger timestamp at recording"
+        cc.recorded_at, 1000u64,
+        "recorded_at should match ledger timestamp at first write"
     );
+    assert_eq!(cc.updated_at, 1000u64);
 
     // Advance time and replace the commitment.
     let mut info = env.ledger().get();
@@ -924,22 +924,23 @@ fn test_schema_v6_to_v7_collateral_commitment_updates() {
     let commitment_updated = client.get_sme_collateral_commitment();
     assert!(
         commitment_updated.is_some(),
-        "v6→v7: updated collateral commitment should be recorded"
+        "updated collateral commitment should be recorded"
     );
 
     let cc_updated = commitment_updated.expect("updated commitment");
     assert_eq!(
         cc_updated.asset, new_asset,
-        "v6→v7: updated collateral asset should match"
+        "updated collateral asset should match"
     );
     assert_eq!(
         cc_updated.amount, 75_000i128,
-        "v6→v7: updated collateral amount should match"
+        "updated collateral amount should match"
     );
     assert_eq!(
-        cc_updated.recorded_at, 2000u32,
-        "v6→v7: updated collateral recorded_at should reflect new timestamp"
+        cc_updated.recorded_at, 1000u64,
+        "the first-record timestamp is preserved across replacements"
     );
+    assert_eq!(cc_updated.updated_at, 2000u64);
 }
 
 /// Test: v6 instance with investor keys in persistent storage survives v7 redeploy.

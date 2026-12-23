@@ -2,6 +2,8 @@
 
 This document describes the `InvoiceEscrow.status` state machine, valid transitions,
 forbidden regressions, and interaction rules between `withdraw` vs `settle` paths.
+The machine-readable status/action/error matrix is the canonical gate reference:
+[state-machine.csv](arch/state-machine.csv).
 
 ---
 
@@ -113,7 +115,7 @@ Archiving marks a terminal escrow as closed and removes it from active-monitorin
 
 ### Why archive?
 
-Escrows in terminal states (settled, withdrawn, or cancelled) are immutable and do not require
+Escrows in terminal states (settled, withdrawn, cancelled, or archived) are immutable and do not require
 real-time monitoring. Archiving signals to off-chain indexers that the escrow can be moved to
 cold storage or excluded from active dashboards. The escrow remains readable on-chain but is
 flagged as closed.
@@ -124,6 +126,7 @@ flagged as closed.
 - `2` (settled) ✓
 - `3` (withdrawn) ✓
 - `4` (cancelled) ✓
+- `5` (archived) ✓ — idempotent no-op
 - `0` (open) ✗ — rejects with `EscrowError::ArchiveNotTerminal`
 - `1` (funded) ✗ — rejects with `EscrowError::ArchiveNotTerminal`
 
@@ -136,8 +139,8 @@ flagged as closed.
 ### Authorization
 
 Admin authorization is required. The admin calls `archive_escrow()` only after verifying
-that all investors have claimed (or after confirming that no investor payouts remain outstanding
-for withdrawn/cancelled escrows).
+that all investors have claimed and, for cancelled escrows, refunded their principal; archival
+closes the claim/refund entrypoints.
 
 ### Idempotency and irreversibility
 
@@ -413,14 +416,17 @@ their principal:
 1. Admin calls `cancel_funding()` — transitions `status 0 → 4`. Blocked by legal hold.
 2. Each investor calls `refund(investor)` — transfers exactly `DataKey::InvestorContribution`
    back to the investor via `external_calls::transfer_funding_token_with_balance_checks`.
-3. `InvestorContribution` is zeroed after transfer (checks-effects-interactions pattern).
+3. `InvestorContribution` is zeroed before transfer (checks-effects-interactions pattern).
 4. `DataKey::InvestorRefunded` is set to `true` — `is_investor_refunded()` returns `true`.
-5. A second `refund()` call panics with `"no contribution to refund"` (contribution is 0).
+5. A repeated `refund()` call fails with typed error 144 (`InvestorAlreadyRefunded`).
+   An address without a contribution or refund marker fails with typed error 143
+   (`NoContributionToRefund`).
 
 ### Invariants
 
 - Total refunded ≤ `funded_amount` (each investor can only reclaim their own contribution).
-- No double-refund: contribution is zeroed before the token transfer.
+- No double-refund: repeat calls are rejected before the contribution lookup, and the
+  contribution is zeroed before the token transfer.
 - Balance-delta checks enforced by `external_calls` wrapper (SEP-41 conservation).
 - `refund()` is blocked in all states except `4` (cancelled).
 

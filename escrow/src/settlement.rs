@@ -1,6 +1,112 @@
 use super::*;
 
 impl LiquifactEscrow {
+    /// Assert that contract custody covers recorded liabilities (funded_amount + accrued_yield - distributed).
+    ///
+    /// This helper validates that the token balance in this contract equals or exceeds the amount
+    /// of principal still owed to investors (after refunds) plus any accrued yield. The check
+    /// permits a small tolerance for dust, as defined by [`CUSTODY_ASSERTION_DUST_TOLERANCE_BIPS`].
+    ///
+    /// # Liabilities Computed
+    ///
+    /// For settle/claim paths:
+    /// - `base_liability = funded_amount - distributed_principal`
+    ///   (funded amount minus refunds already paid out).
+    /// - `gross_coupon = (settlement_basis * yield_bps) / 10_000`
+    ///   (yield accrued on the settled amount).
+    /// - `fees_reserved = (gross_coupon * fee_bps) / 10_000`
+    ///   (yield collected as protocol fee, to be swept to treasury).
+    /// - `total_liability = base_liability + net_coupon`
+    ///   (principal + net yield remaining available to investors).
+    ///
+    /// # Tolerance
+    ///
+    /// A small discrepancy is acceptable to account for:
+    /// - Dust from prior partial sweeps.
+    /// - Rounding artifacts in yield calculations.
+    /// - Precision loss in fixed-point arithmetic (all in basis points, so max ~0.01% variance).
+    ///
+    /// Tolerance is `(total_liability * CUSTODY_ASSERTION_DUST_TOLERANCE_BIPS) / 10_000`.
+    /// If `contract_balance < total_liability - tolerance`, the assertion fails.
+    ///
+    /// # Errors
+    ///
+    /// Emits [`EscrowError::InsufficientContractBalance`] (183) if the contract holds
+    /// less than the tolerance-adjusted liability.
+    ///
+    /// # On violation
+    ///
+    /// A violated assertion signals:
+    /// - Token bridge failure or slippage (tokens left the contract unexpectedly).
+    /// - Malicious or non-compliant token that transferred less than requested.
+    /// - Integration bug (tokens were swept or transferred without updating `DistributedPrincipal`).
+    ///
+    /// The contract **stops** at the first violation and prevents further state mutations.
+    fn assert_custody_sufficient_for_liability(env: &Env, settlement_basis: i128, yield_bps: i64, fee_bps: i64) {
+        let escrow = Self::get_escrow_impl(env.clone());
+        let token_addr = Self::funding_token_or_fail(env);
+        let this = env.current_contract_address();
+
+        let contract_balance = TokenClient::new(env, &token_addr).balance(&this);
+
+        // Compute base liability (principal owed to investors after refunds).
+        let distributed: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::DistributedPrincipal)
+            .unwrap_or(0);
+        let base_liability = escrow.funded_amount.saturating_sub(distributed);
+
+        // Compute gross coupon and fees.
+        let gross_coupon = settlement_basis
+            .checked_mul(yield_bps as i128)
+            .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow))
+            .checked_div(10_000)
+            .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow));
+
+        let fee_amount = if fee_bps > 0 && gross_coupon > 0 {
+            gross_coupon
+                .checked_mul(fee_bps as i128)
+                .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow))
+                .checked_div(10_000)
+                .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow))
+        } else {
+            0
+        };
+
+        let net_coupon = gross_coupon.saturating_sub(fee_amount);
+        let total_liability = base_liability
+            .checked_add(net_coupon)
+            .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow));
+
+        // Compute tolerance: (total_liability * dust_tolerance_bips) / 10_000.
+        let tolerance = total_liability
+            .checked_mul(CUSTODY_ASSERTION_DUST_TOLERANCE_BIPS as i128)
+            .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow))
+            .checked_div(10_000)
+            .unwrap_or_else(|| fail(env, EscrowError::ComputePayoutArithmeticOverflow));
+
+        let min_balance = total_liability.saturating_sub(tolerance);
+
+        ensure(
+            env,
+            contract_balance >= min_balance,
+            EscrowError::InsufficientContractBalance,
+        );
+
+        // Emit custody audit event.
+        AssetCustodyAssertionPassed {
+            name: symbol_short!("cust_ok"),
+            invoice_id: escrow.invoice_id.clone(),
+            contract_balance,
+            base_liability,
+            net_coupon,
+            total_liability,
+            tolerance,
+        }
+        .publish(env);
+    }
+
     /// Public API: Check the current delegate for an investor (if any).
     pub(crate) fn get_yield_claim_delegate_impl(env: Env, investor: Address) -> Option<Address> {
         Self::get_persistent_yield_claim_delegate(&env, investor)
@@ -638,6 +744,10 @@ impl LiquifactEscrow {
         // Emit health warning if applicable (for audit trail).
         Self::compute_and_emit_health_warning(&env, &escrow, now);
 
+        // ── Post-settlement custody assertion ──
+        // Verify the contract balance covers the remaining investor liabilities (principal + net yield).
+        Self::assert_custody_sufficient_for_liability(&env, new_settled_amount, escrow.yield_bps, fee_percentage);
+
         escrow
     }
 
@@ -1089,6 +1199,22 @@ impl LiquifactEscrow {
 
         // Emit health warning if applicable (for audit trail).
         Self::compute_and_emit_health_warning(&env, &escrow, now);
+
+        // ── Post-claim custody assertion ──
+        // Verify the contract balance still covers remaining investor liabilities.
+        // For individual claims, we use the full settlement basis and check that the balance
+        // is sufficient to cover any remaining claims.
+        let settled_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SettledAmount)
+            .unwrap_or(escrow.funded_amount);
+        let fee_percentage: i64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::FeePercentage)
+            .unwrap_or(0);
+        Self::assert_custody_sufficient_for_liability(&env, settled_amount, escrow.yield_bps, fee_percentage);
     }
 
     /// Batch-claim investor payouts in a single invocation.
@@ -1209,6 +1335,20 @@ impl LiquifactEscrow {
         }
         .publish(&env);
 
+        // ── Post-batch-claim custody assertion ──
+        // Verify the contract balance still covers remaining investor liabilities.
+        let settled_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SettledAmount)
+            .unwrap_or(escrow.funded_amount);
+        let fee_percentage: i64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::FeePercentage)
+            .unwrap_or(0);
+        Self::assert_custody_sufficient_for_liability(&env, settled_amount, escrow.yield_bps, fee_percentage);
+
         claimed
     }
 
@@ -1326,6 +1466,20 @@ impl LiquifactEscrow {
             invoice_id: escrow.invoice_id.clone(),
         }
         .publish(&env);
+
+        // ── Post-delegate-claim custody assertion ──
+        // Verify the contract balance still covers remaining investor liabilities.
+        let settled_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SettledAmount)
+            .unwrap_or(escrow.funded_amount);
+        let fee_percentage: i64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::FeePercentage)
+            .unwrap_or(0);
+        Self::assert_custody_sufficient_for_liability(&env, settled_amount, escrow.yield_bps, fee_percentage);
     }
 
     /// Investor delegates their yield claim rights to another address.
@@ -1524,6 +1678,11 @@ impl LiquifactEscrow {
             new_total_principal: new_reinvested + contribution,
         }
         .publish(&env);
+
+        // ── Post-reinvest custody assertion ──
+        // After reinvesting yield, verify the source escrow's contract balance still covers remaining liabilities.
+        // For settled source escrows, we check balance >= funded_amount - distributed_principal + net_coupon.
+        Self::assert_custody_sufficient_for_liability(&env, source_escrow.funded_amount, source_escrow.yield_bps, 0);
     }
 
     /// On-chain read-only pro-rata gross payout for `investor`.

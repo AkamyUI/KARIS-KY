@@ -50,7 +50,7 @@ Output:
   "admin": "G...",
   "sme_address": "G...",
   "invoice_id": "INV_001",
-  "status": 1,  // 0=open, 1=funded, 2=settled, 3=withdrawn, 4=cancelled
+  "status": 1,  // 0=open, 1=funded, 2=settled, 3=withdrawn, 4=cancelled, 5=archived
   "funded_amount": 100_000_000_000,
   "amount": 100_000_000_000,
   "yield_bps": 800,

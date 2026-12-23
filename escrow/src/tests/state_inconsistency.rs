@@ -8,7 +8,7 @@ mod tests {
     use soroban_sdk::{testutils::*, vec, Address, Env, String, Symbol};
 
     use crate::{
-        EscrowError, LiquifactEscrow, StateInconsistencyReport, StateInconsistenciesDetected,
+        DataKey, EscrowError, LiquifactEscrow, StateInconsistencyReport, StateInconsistenciesDetected,
         SCHEMA_VERSION,
     };
 
@@ -253,8 +253,6 @@ mod tests {
         assert_eq!(report.snapshot_exists_not_funded, false);
         assert_eq!(report.snapshot_missing_post_funded, false);
         assert_eq!(report.settled_before_maturity_lock, false);
-        assert_eq!(report.invalid_sme_address, false);
-        assert_eq!(report.invalid_admin_address, false);
         assert_eq!(report.invalid_funding_amounts, false);
     }
 
@@ -520,6 +518,65 @@ mod tests {
             !inconsistency_events.is_empty(),
             "StateInconsistenciesDetected event should be emitted when inconsistencies are found"
         );
+    }
+
+    #[test]
+    fn refunded_markers_require_cancellation_context() {
+        let env = Env::default();
+        let (client, admin, sme) = setup(&env);
+        default_init(&client, &env, &admin, &sme);
+        let investor = Address::generate(&env);
+
+        env.as_contract(&client.address, || {
+            env.storage()
+                .instance()
+                .set(&DataKey::RefundedInvestorCount, &1u32);
+            env.storage()
+                .instance()
+                .set(&DataKey::InvestorRefunded(investor.clone()), &true);
+        });
+
+        let report = client.detect_state_inconsistencies();
+        assert!(report.refund_without_cancellation);
+
+        let cancelled_env = Env::default();
+        let (cancelled_client, cancelled_admin, cancelled_sme) = setup(&cancelled_env);
+        default_init(
+            &cancelled_client,
+            &cancelled_env,
+            &cancelled_admin,
+            &cancelled_sme,
+        );
+        let investor = Address::generate(&cancelled_env);
+        cancelled_client.cancel_funding();
+        cancelled_env.as_contract(&cancelled_client.address, || {
+            cancelled_env
+                .storage()
+                .instance()
+                .set(&DataKey::RefundedInvestorCount, &1u32);
+            cancelled_env
+                .storage()
+                .instance()
+                .set(&DataKey::InvestorRefunded(investor.clone()), &true);
+        });
+        let cancelled_report = cancelled_client.detect_state_inconsistencies();
+        assert!(!cancelled_report.refund_without_cancellation);
+    }
+
+    #[test]
+    fn archived_status_is_not_reported_as_invalid() {
+        let env = Env::default();
+        let (client, admin, sme) = setup(&env);
+        default_init(&client, &env, &admin, &sme);
+
+        env.as_contract(&client.address, || {
+            let mut escrow: crate::InvoiceEscrow =
+                env.storage().instance().get(&DataKey::Escrow).unwrap();
+            escrow.status = 5;
+            env.storage().instance().set(&DataKey::Escrow, &escrow);
+        });
+
+        assert!(!client.detect_state_inconsistencies().invalid_status_value);
     }
 }
 

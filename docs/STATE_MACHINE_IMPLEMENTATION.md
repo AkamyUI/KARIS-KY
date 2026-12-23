@@ -1,5 +1,9 @@
 # karis-ky Escrow State Machine Implementation — Issue #271
 
+The canonical status/action matrix, including all six status values and the exact typed
+errors for rejected pairs, is maintained in [`arch/state-machine.csv`](arch/state-machine.csv)
+and verified by `escrow/src/tests/state_machine_conformance.rs`.
+
 **Status:** Complete ✅
 
 ## Issue Summary
@@ -18,7 +22,7 @@ Issue #271 required documenting the full escrow state machine (open → funded �
 **File:** `docs/escrow-lifecycle.md`
 
 Complete authoritative documentation covering:
-- **Status values** (0=open, 1=funded, 2=settled, 3=withdrawn, 4=cancelled)
+- **Status values** (0=open, 1=funded, 2=settled, 3=withdrawn, 4=cancelled, 5=archived)
 - **State diagram** with all valid transitions
 - **Transition table** with auth requirements and legal-hold gates:
   - `init` → status 0 (open) — Admin auth required
@@ -26,12 +30,13 @@ Complete authoritative documentation covering:
   - `settle` — status 1 → 2 (settled) — SME auth, maturity gate, legal-hold check
   - `withdraw` — status 1 → 3 (withdrawn) — SME auth, legal-hold check
   - `cancel_funding` — status 0 → 4 (cancelled) — Admin auth, legal-hold check
-  - `refund` — status 4 only — Investor auth, double-spend prevention
+  - `refund` — status 4 only — Investor auth, typed repeat-refund rejection
+  - `archive_escrow` — terminal status to archived; settled escrows must have no unclaimed payouts
 - **Forbidden transitions** — all regressions explicitly listed
 - **Mutual exclusivity:** `withdraw` vs `settle` — both require status 1, only one succeeds
 - **Investor refund flow** — cancellation → recovery of principal
 - **Legal hold interaction** — blocks all risk-bearing operations
-- **Terminal states** — dust sweep allowed only in terminal states (2, 3, 4)
+- **Terminal states** — dust sweep allowed only in terminal states (2, 3, 4, 5)
 
 ### ✅ 2. Rustdoc/NatSpec Comments
 
@@ -141,7 +146,8 @@ Comprehensive test coverage validates:
 2. **Authorization first** — `require_auth()` checked before any storage mutation
 3. **Checks before effects** — all guards (status, legal hold, amount) checked before writes
 4. **Immutable snapshots** — funding close snapshot (pro-rata denominator) cannot be modified
-5. **Double-spend immunity** — contribution zeroed before transfer; second refund panics
+5. **Double-spend immunity** — contribution zeroed before transfer; repeat refunds return typed
+   error 144 (`InvestorAlreadyRefunded`), distinct from error 143 for no contribution.
 6. **Terminal finality** — settled/withdrawn/cancelled escrows cannot revert
 7. **Legal hold supremacy** — hold blocks all risky operations, clearable only by current admin
 

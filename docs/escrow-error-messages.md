@@ -37,7 +37,7 @@ Codes are grouped by domain so SDKs can map coarse categories without parsing va
 | Funding | 100–111 | Investor deposits, batch funding, and contribution limits | 100, 111 |
 | Funding batch | 82–83 | [`batch_fund`] entry count bounds | 82, 83 |
 | Settlement / payout | 120–129 | Settle, withdraw, investor claims, payout math | 120, 129 |
-| Cancel / refund | 140–143 | Cancel funding and investor refunds | 140, 143 |
+| Cancel / refund | 140–144 | Cancel funding and investor refunds | 140, 144 |
 | Legal-hold operations | 150–154 | Delayed compliance-hold lift workflow, terminal state guard | 150, 154 |
 | Beneficiary rotation | 160–162 | Governed SME address rotation | 160, 162 |
 | Yield slippage / funding deadline | 162–164 | Yield slippage detection and post-deadline funding | 162, 164 |
@@ -134,6 +134,7 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 141 | `CancelFundingNotOpen` | `cancel_funding` | escrow status `!= 0` | Only cancel while open | typed |
 | 142 | `RefundNotCancelled` | `refund` | escrow status `!= 4` (cancelled) | Cancel funding first | typed |
 | 143 | `NoContributionToRefund` | `refund` | investor contribution `== 0` | Caller has nothing to refund | typed |
+| 144 | `InvestorAlreadyRefunded` | `refund` | investor refund marker is already set | Do not retry; reconcile the prior refund event and token transfer | typed |
 | 150 | `LegalHoldClearRequestMissing` | `set_legal_hold(false)`, `clear_legal_hold` | clearing with non-zero delay but no prior `request_clear_legal_hold` | Call `request_clear_legal_hold` first | typed |
 | 151 | `LegalHoldClearNotReady` | `set_legal_hold(false)`, `clear_legal_hold` | `ledger.timestamp() < clearable_at` | Wait until clear delay elapses | typed |
 | 152 | `LegalHoldClearDelayOverflow` | `request_clear_legal_hold` | `timestamp + delay` overflows `u64` | Reduce delay or timestamp | typed |
@@ -146,7 +147,17 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 211 | `LegalHoldGuardianNotConfigured` | `propose_legal_hold` | escrow has no guardian | Use legacy `set_legal_hold(true)` or initialize with guardian | typed |
 | 212 | `LegalHoldAlreadyActive` | `propose_legal_hold` | hold is already active | Clear the current hold before proposing another | typed |
 | 213 | `LegalHoldGuardianSameAsAdmin` | `init_with_guardian` | guardian address equals admin address | Configure an independent guardian address | typed |
-| 217 | `LegalHoldBlocksMutation` | Non-whitelisted state-mutating entrypoints | legal hold active | Clear the hold or use an explicit recovery/maintenance entrypoint | typed |
+| 214 | `ArchiveNotTerminal` | `archive_escrow` | escrow is open or funded | Settle, withdraw, or cancel before archiving | typed |
+| 215 | `ArchiveBlockedByUnclaimedPayouts` | `archive_escrow` | settled escrow has unclaimed investor payouts | Complete investor claims before archiving | typed |
+| 216 | `CloneNotSettled` | `clone_settled_escrow` | template escrow status `!= 2` (settled) | Use a settled escrow as template | typed |
+| 217 | `CloneAmountNotPositive` | `clone_settled_escrow` | `new_amount <= 0` | Pass a positive invoice amount for the clone | typed |
+| 218 | `InvalidFundingTarget` | `clone_settled_escrow` | template escrow has a non-positive funding target | Use a template with a positive funding target | typed |
+| 219 | `LegalHoldBlocksMutation` | Non-whitelisted state-mutating entrypoints | legal hold active | Clear the hold or use an explicit recovery/maintenance entrypoint | typed |
+| 220 | `PartialSettleNotOpen` | `partial_settle` | escrow status `!= 0` (open) | Close funding only while open | typed |
+| 221 | `ReinvestSourceEscrowNotSettled` | `reinvest_yield` | source escrow status `!= 2` (settled) | Reinvest yield only from a settled source | typed |
+| 222 | `ReinvestTargetEscrowNotFunding` | `reinvest_yield` | target escrow status `!= 0` (open) | Use an open target escrow | typed |
+| 223 | `SettlementNotPositive` | `settle` | supplied partial settlement amount `<= 0` | Pass a positive amount | typed |
+| 224 | `SettlementExceedsFunded` | `settle` | settlement amount exceeds funded principal | Reduce the settlement amount to funded principal or less | typed |
 | 160 | `LegalHoldBlocksBeneficiaryRotation` | `rotate_beneficiary` | legal hold active | Clear hold before rotation | typed |
 | 161 | `RotationNotOpen` | `rotate_beneficiary` | status not `0` (open) or `1` (funded) | Rotation only before settlement | typed |
 | 162 | `YieldSlippageDetected` | `claim_investor_payout` | actual yield differs from expected yield exceeding configured threshold | Review yield configuration or threshold | typed |
@@ -171,13 +182,35 @@ See also [`docs/escrow-legal-hold.md`](escrow-legal-hold.md),
 | 181 | `NewSmeSameAsCurrent` | `rotate_beneficiary` | `new_sme == current sme_address` | Pass a different beneficiary | typed |
 | 182 | `NoPendingAdmin` | `accept_admin` | no pending admin nomination stored | Call `propose_admin` first | typed |
 | 183 | `InsufficientContractBalance` | `withdraw` | contract token balance `< funded_amount` | Ensure sufficient token balance in contract | typed |
-| 170 | `CloneNotSettled` | `clone_settled_escrow` | template escrow status `!= 2` (settled) | Use a settled escrow as template | typed |
-| 171 | `CloneAmountNotPositive` | `clone_settled_escrow` | `new_amount <= 0` | Pass a positive invoice amount for the clone | typed |
+| 184 | `ReinvestAmountNotPositive` | `reinvest_yield` | `amount <= 0` | Pass a positive amount | typed |
+| 216 | `CloneNotSettled` | `clone_settled_escrow` | template escrow status `!= 2` (settled) | Use a settled escrow as template | typed |
+| 217 | `CloneAmountNotPositive` | `clone_settled_escrow` | `new_amount <= 0` | Pass a positive invoice amount for the clone | typed |
 | 200 | `ExportNotInitialized` | `export_state` | `DataKey::Escrow` missing (escrow not initialized) | Call `init` first | typed |
 | 201 | `ImportAlreadyInitialized` | `import_state` | `DataKey::Escrow` already exists (target not fresh) | Import only onto freshly deployed contract | typed |
 | 202 | `ImportSchemaMismatch` | `import_state` | `snapshot.schema_version != SCHEMA_VERSION` | Export from contract running same SCHEMA_VERSION | typed |
 | 203 | `ImportChecksumMismatch` | `import_state` | recomputed checksum differs from snapshot checksum | State was tampered with; verify export file | typed |
 | 206 | `DisputePauseDurationExceedsMax` | `pause_dispute` | `duration_secs > MAX_DISPUTE_PAUSE_DURATION_SECS` | Choose a duration within the maximum pause window | typed |
+
+## Non-positive money amount audit
+
+Every externally supplied `i128` amount is required to be positive unless it is an
+optional `settle(Some(amount))`; `None` requests a full settlement. Batch funding is
+all-or-nothing: a single invalid entry aborts the transaction, leaves all storage
+unchanged, and emits no events.
+
+| Entry point / value | Zero and negative outcome | Batch semantics / test evidence |
+| --- | --- | --- |
+| `init(amount)` | `AmountMustBePositive` (1) | `tests/init.rs`: zero and negative invoice amount tests |
+| `init(min_contribution: Some(amount))` | `MinContributionNotPositive` (6) | `tests/cap_validation.rs` |
+| `init(max_per_investor: Some(amount))` | `MaxPerInvestorNotPositive` (9) | `tests/cap_validation.rs` |
+| `sweep_terminal_dust(amount)` | `SweepAmountNotPositive` (31) | `tests/funding.rs::money_entrypoints_reject_zero_and_negative_amounts_with_typed_errors` |
+| `record_sme_collateral_commitment(amount)` | `CollateralAmountNotPositive` (60) | `tests/admin.rs::test_collateral_rejects_non_positive_amount_with_typed_error` |
+| `update_funding_target(new_target)` | `TargetNotPositive` (72) | `tests/funding.rs::money_entrypoints_reject_zero_and_negative_amounts_with_typed_errors` |
+| `fund` and `fund_with_commitment` | `FundingAmountNotPositive` (100) | `tests/funding.rs::money_entrypoints_reject_zero_and_negative_amounts_with_typed_errors` |
+| `batch_fund` and `fund_batch` entries | `FundingAmountNotPositive` (100) | All-or-nothing; zero and negative middle-entry rollback tests in `tests/funding.rs` assert storage and the complete event snapshot |
+| `settle(Some(amount))` | `SettlementNotPositive` (223) | `tests/partial_settle_invariants.rs::settle_rejects_non_positive_optional_amount_with_typed_error` |
+| `clone_settled_escrow(new_amount)` | `CloneAmountNotPositive` (217) | `tests/clone.rs::test_clone_settled_escrow_rejects_non_positive_amount` |
+| `reinvest_yield(amount)` | `ReinvestAmountNotPositive` (184) | `tests/settlement.rs::reinvest_yield_rejects_non_positive_amount_with_typed_error` |
 
 ### Legacy panic strings (migration aid)
 
@@ -308,9 +341,10 @@ Recommended SDK category mappings:
 | 162–164 | Yield slippage or funding deadline failure |
 | 165–172 | Dispute pause or timestamp overflow failure |
 | 173–180 | KYC, admin role, or multisig policy failure |
-| 181–183 | Admin handover or contract balance failure |
+| 181–185 | Admin handover, contract balance, or reinvestment amount failure |
 | 120–129 | Settlement, withdrawal, or investor payout failure |
-| 140–143 | Cancellation or refund failure |
+| 140–144 | Cancellation or refund failure |
+| 214–224 | Archival, clone, reinvestment, or settlement amount failure |
 | 150–152 | Legal-hold clear workflow failure |
 | 160–162 | Beneficiary rotation or yield slippage failure |
 
@@ -324,7 +358,8 @@ Recommended SDK category mappings:
   maps to a stable code (105, 109, 110, 129, 152).
 - **Token boundary:** codes 36–41 and 42 enforce SEP-41 conservation and liability floors at the
   external token boundary. Non-compliant tokens fail closed.
-- **Refund CEI:** `refund` zeroes contribution before transfer (code 143 on repeat). Investor payout
+- **Refund CEI:** `refund` records a refund marker before transfer (code 144 on repeat; code 143
+  when no contribution was ever recorded). Investor payout
   remains idempotent after the claim marker is written.
 - **Legal-hold clear:** codes 150–152 enforce the two-phase clear workflow when a non-zero delay is
   configured at init.

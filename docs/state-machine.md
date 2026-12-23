@@ -287,7 +287,7 @@ stateDiagram-v2
 
 When `is_dispute_paused() == true` (i.e., `current_time < pause_expiry_time`), the following
 operations panic with the error codes shown. Dispute pause can be applied while escrow is
-status 0–4 (open, funded, settled, withdrawn, cancelled) and **auto-expires** when the
+status 0–5 (open, funded, settled, withdrawn, cancelled, archived) and **auto-expires** when the
 ledger timestamp exceeds the configured expiry time.
 
 ```mermaid

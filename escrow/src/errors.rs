@@ -179,6 +179,8 @@ pub enum EscrowError {
     RefundNotCancelled = 142,
     /// [`LiquifactEscrow::refund`] for an address with zero contribution.
     NoContributionToRefund = 143,
+    /// [`LiquifactEscrow::refund`] called after the investor has already been refunded.
+    InvestorAlreadyRefunded = 144,
 
     /// `clear_legal_hold` was called without a prior `request_legal_hold_clear`.
     LegalHoldClearRequestMissing = 150,

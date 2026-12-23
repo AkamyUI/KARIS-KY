@@ -120,7 +120,9 @@ Comprehensive test suite in `escrow/src/tests/state_inconsistency.rs` with 8 tes
 
 ### Contract Interface Version
 
-No change to `CONTRACT_INTERFACE_VERSION` — the new entrypoint is added without modifying existing signatures or return types.
+`CONTRACT_INTERFACE_VERSION` is now 2 because `StateInconsistencyReport` gains the required
+`refund_without_cancellation` field; deployed clients should verify the interface
+version before decoding the updated report.
 
 ### Storage Keys
 

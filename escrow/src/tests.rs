@@ -51,7 +51,9 @@ mod batch_claim;
 mod cap_validation;
 mod clone;
 mod coverage;
+mod custody_assertions;
 mod dos_analysis;
+mod dust_sweep_ceiling;
 mod event_schema_conformance;
 mod external_calls;
 mod external_calls_mocked;
@@ -326,18 +328,6 @@ fn test_escrow_error_codes_are_unique() {
         duplicates.is_empty(),
         "Found duplicate EscrowError discriminants: {:?}",
         duplicates
-    );
-}
-        &None,
-        &None,
-        &None,
-        &None,
-        &None,
-        &None, // No max funding rate
-        &None, // No yield slippage threshold
-        &None, // No settlement notifier
-        &None, // No KYC provider
-        &None, // No admin roles
     );
 }
 

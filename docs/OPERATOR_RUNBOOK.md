@@ -652,6 +652,21 @@ expose that entrypoint, so operators should use redeploy for new WASM.
   authorization, and `accept_admin` requires the proposed successor's
   authorization. Test both steps on Testnet before executing on Mainnet.
 
+### Escrow lifecycle and refunds
+
+Use the [status/action matrix](arch/state-machine.csv) as the canonical reference
+for lifecycle gates and their typed errors. Refunds are available only after
+funding cancellation; each investor can refund once, and a repeat refund returns
+error 144 (`InvestorAlreadyRefunded`). An investor with no recorded contribution
+returns error 143 (`NoContributionToRefund`). Reconcile those typed outcomes
+against the emitted refund events and investor markers rather than treating a
+repeat call as a successful no-op.
+
+Archival is allowed only after settlement, withdrawal, or cancellation. A settled
+escrow cannot be archived while investor payouts remain unclaimed. After archival,
+refunds are closed, so complete investor refunds before archiving cancelled
+escrows.
+
 ### `migrate()` is not a no-op
 
 Calling `migrate()` with a mismatched `from_version` **panics and aborts the
