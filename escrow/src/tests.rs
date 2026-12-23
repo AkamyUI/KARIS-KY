@@ -51,6 +51,7 @@ mod batch_claim;
 mod cap_validation;
 mod clone;
 mod coverage;
+mod custody_assertions;
 mod dos_analysis;
 mod dust_sweep_ceiling;
 mod event_schema_conformance;

@@ -1529,6 +1529,12 @@ impl LiquifactEscrow {
             amount,
         }
         .publish(&env);
+
+        // ── Post-refund custody assertion ──
+        // After refunding, verify the contract balance still covers remaining investor liabilities.
+        // For cancelled escrows, we ensure balance >= funded_amount - distributed_principal (all refunds).
+        // We use a 0 yield basis and 0 fee for cancelled escrows (no yield distribution in cancelled state).
+        Self::assert_custody_sufficient_for_liability(&env, 0, 0, 0);
     }
 
     /// Whether an investor has already received a refund in a cancelled escrow.
