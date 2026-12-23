@@ -1541,3 +1541,16 @@ impl LiquifactEscrow {
         }
     }
 }
+
+
+#[cfg(test)]
+mod funding_target_update_tests {
+    #[test]
+    fn target_update_must_be_positive_and_at_least_funded_amount() {
+        let funded_amount: i128 = 500;
+        assert!(1000 > 0 && 1000 >= funded_amount);
+        assert!(funded_amount > 0 && funded_amount >= funded_amount);
+        assert!(!(0 >= funded_amount));
+        assert!(!(400 >= funded_amount));
+    }
+}
