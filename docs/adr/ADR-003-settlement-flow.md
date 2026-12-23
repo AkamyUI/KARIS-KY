@@ -50,8 +50,28 @@ Written once, atomically, on the first transition to `status == 1` inside `fund_
 - The snapshot is written exactly once; a second fund call after `status == 1` cannot shift the denominator (escrow rejects it).
 - Claim is a marker only — no token transfer happens inside the contract. The integration layer handles actual payout using the snapshot and contribution data.
 
+## External invocation failure semantics
+
+Settlement finality **must not depend** on third-party liveness. This ADR defines typed outcomes for each external call:
+
+| External Call | Site | Failure Mode | Outcome | Revert Settlement? | Event | Retry Path |
+|---------------|------|--------------|---------|-------------------|-------|-----------|
+| **Settlement Notifier** | `settlement.rs:notify_settlement_impl()` | Notifier contract revert | Catch, record cause, emit `SettlementNotificationFailed`, supply `retry_pending` flag | **NO** — settlement succeeds | `SettlementNotificationFailed` | Operator invokes `retry_settlement_notification(invoice_id)` |
+| **Settlement Notifier** | `settlement.rs:notify_settlement_impl()` | Notifier malformed return (non-unit) | Catch as `InvokeContractError`, record, emit `SettlementNotificationFailed`, retry flag = true | **NO** — settlement succeeds | `SettlementNotificationFailed` | Operator invokes `retry_settlement_notification(invoice_id)` |
+| **Settlement Notifier** | `settlement.rs:notify_settlement_impl()` | Notifier gas exhaustion | Caught during simulation/invocation; treated as revert | **NO** — settlement succeeds | `SettlementNotificationFailed` | Operator invokes `retry_settlement_notification(invoice_id)` |
+| **Registry Registration** | `funding.rs:register_with_registry_impl()` | Registry contract revert | Catch with `try_invoke_contract`, return false, emit `RegistryRegistrationAttempted(successful=false)` | **NO** — registration is advisory | `RegistryRegistrationAttempted` | None — registry is hint-only; failed registration does not block settlement |
+| **Registry Registration** | `funding.rs:register_with_registry_impl()` | Registry malformed return | Catch, return false, emit `RegistryRegistrationAttempted(successful=false)` | **NO** — registration is advisory | `RegistryRegistrationAttempted` | None — registry is hint-only; re-attempt optional |
+
+**Key principles:**
+1. **Settlement is advisory-dependent:** settlement must succeed even if the notifier fails.
+2. **Registry is hint-only:** no on-chain logic depends on registry state; failed registration is logged but never blocks escrow operations.
+3. **Bounded retry:** operators may explicitly retry via typed entrypoint; no silent auto-retry loops.
+4. **Operational visibility:** all failure modes are recorded in events (not silent swallows) and in a queryable on-chain state flag (`settlement_notification_pending_retry`).
+
 ## Rejected alternatives
 
 - **Single-step settle-and-pay:** requires the contract to hold and transfer tokens for all investors atomically, which is expensive and introduces token custody risk.
 - **Mutable snapshot:** would allow the denominator to shift after close, breaking pro-rata fairness.
 - **Wall-clock oracle for maturity:** Stellar has no trusted time oracle; ledger timestamp is the only safe source.
+- **Silent auto-retry:** could lead to unbounded transaction costs and retry storms; explicit operator control is safer.
+- **Revert on notifier failure:** violates settlement finality; settlement must be atomic and independent of third-party liveness.
