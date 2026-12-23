@@ -52,6 +52,7 @@ mod cap_validation;
 mod clone;
 mod coverage;
 mod dos_analysis;
+mod dust_sweep_ceiling;
 mod event_schema_conformance;
 mod external_calls;
 mod external_calls_mocked;
