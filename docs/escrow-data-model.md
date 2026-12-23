@@ -152,7 +152,8 @@ per the additive-key policy.
 pub struct SmeCollateralCommitment {
     pub asset: Symbol,
     pub amount: i128,
-    pub recorded_at: u64,   // ledger timestamp at record time
+    pub recorded_at: u64,   // ledger timestamp at first record
+    pub updated_at: u64,    // ledger timestamp at most recent update
 }
 ```
 

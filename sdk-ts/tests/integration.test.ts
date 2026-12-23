@@ -326,6 +326,7 @@ class LocalContractMock implements SorobanRpcClient {
       settled_before_maturity_lock: false,
       invalid_funding_amounts: false,
       invalid_status_value: false,
+      refund_without_cancellation: false,
     };
   }
 

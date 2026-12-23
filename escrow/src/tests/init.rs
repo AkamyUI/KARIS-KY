@@ -1174,14 +1174,14 @@ fn datakey_distributed_principal_starts_at_zero_and_increments_on_refund() {
 }
 
 #[test]
-fn test_init_rejects_zero_funding_target() {
+fn test_init_rejects_zero_invoice_amount() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
     let result = client.try_init(
         &admin,
         &soroban_sdk::String::from_str(&env, "ZERO_TARGET"),
         &sme,
-        &0i128, // funding_target = 0, should be rejected
+        &0i128, // invoice amount = 0, should be rejected
         &800i64,
         &1000u64,
         &Address::generate(&env),
@@ -1194,18 +1194,18 @@ fn test_init_rejects_zero_funding_target() {
         &None,
         &None,
     );
-    assert_contract_error(result, EscrowError::InvalidFundingTarget);
+    assert_contract_error(result, EscrowError::AmountMustBePositive);
 }
 
 #[test]
-fn test_init_rejects_negative_funding_target() {
+fn test_init_rejects_negative_invoice_amount() {
     let env = Env::default();
     let (client, admin, sme) = setup(&env);
     let result = client.try_init(
         &admin,
         &soroban_sdk::String::from_str(&env, "NEG_TARGET"),
         &sme,
-        &-100i128, // negative funding_target, should be rejected
+        &-100i128, // negative invoice amount, should be rejected
         &800i64,
         &1000u64,
         &Address::generate(&env),
@@ -1218,6 +1218,5 @@ fn test_init_rejects_negative_funding_target() {
         &None,
         &None,
     );
-    // Negative amounts are also rejected by AmountMustBePositive first, but let's be thorough
     assert_contract_error(result, EscrowError::AmountMustBePositive);
 }

@@ -522,10 +522,8 @@ fn multi_investor_full_reconciliation_partial_then_full() {
 // Edge cases and boundary conditions
 // ──────────────────────────────────────────────────────────────────────────────
 
-/// Cannot settle zero amount in partial settlement
 #[test]
-#[should_panic]
-fn partial_settle_zero_panics() {
+fn settle_rejects_non_positive_optional_amount_with_typed_error() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, admin, sme) = setup(&env);
@@ -534,7 +532,14 @@ fn partial_settle_zero_panics() {
     let investor = Address::generate(&env);
     client.fund(&investor, &TARGET);
 
-    client.settle(&Some(0));
+    assert_contract_error(
+        client.try_settle(&Some(0)),
+        crate::EscrowError::SettlementNotPositive,
+    );
+    assert_contract_error(
+        client.try_settle(&Some(-1)),
+        crate::EscrowError::SettlementNotPositive,
+    );
 }
 
 /// Can settle exactly 1 (minimum positive amount)

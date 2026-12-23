@@ -270,7 +270,9 @@ pub struct SmeCollateralCommitment {
     /// Positive amount reported by the SME, in the asset's base units.
     pub amount: i128,
     /// Ledger timestamp when the record was first written.
-    pub recorded_at: u32,
+    pub recorded_at: u64,
+    /// Ledger timestamp when the record was most recently updated.
+    pub updated_at: u64,
 }
 
 /// Incremental state change record for delta-encoded snapshots.

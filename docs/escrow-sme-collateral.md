@@ -28,13 +28,13 @@ The contract validates inputs and state before recording:
 - **Monotonic Timestamp on Replacement:** When replacing an existing commitment, the current ledger timestamp from `Env::ledger().timestamp()` must not be earlier than the previously recorded timestamp (`now >= prior_commitment.recorded_at`). This acts as a defense-in-depth against stale out-of-order writes. If the timestamp goes backwards, the contract panics with [`EscrowError::CollateralTimestampBackwards`].
 
 ### 3. Storage
-The contract writes the metadata record under [`DataKey::SmeCollateralPledge`] in the instance storage. This completely replaces any previously recorded commitment.
+The contract writes the metadata record under [`DataKey::SmeCollateralPledge`] in the instance storage. Replacements preserve `recorded_at` and advance `updated_at`.
 
 The recorded data is represented by the [`SmeCollateralCommitment`] struct:
 - `asset`: `Symbol` – the off-chain asset symbol.
 - `amount`: `i128` – the reported amount.
-- `recorded_at`: `u64` – the Soroban ledger timestamp when the commitment was written.
-- `collateral_type`: `String` – a descriptive categorization of the collateral pledge (non-empty).
+- `recorded_at`: `u64` – the Soroban ledger timestamp when the commitment was first written.
+- `updated_at`: `u64` – the timestamp of the most recent write.
 
 To retrieve the current record, external callers can use [`LiquifactEscrow::get_sme_collateral_commitment`].
 

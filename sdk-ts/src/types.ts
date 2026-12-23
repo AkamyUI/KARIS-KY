@@ -8,7 +8,7 @@
 // event streaming types and helper utilities live in separate modules
 // (see src/events.ts and src/helpers.ts).
 //
-// Schema version 8, interface version 1.
+// Schema version 8, interface version 2.
 // See docs/escrow-error-messages.md for the full error code reference.
 
 // ---------------------------------------------------------------------------
@@ -22,6 +22,7 @@ export enum EscrowStatus {
   Settled = 2,
   Withdrawn = 3,
   Cancelled = 4,
+  Archived = 5,
 }
 
 /** Human-readable labels for each status value. */
@@ -31,6 +32,7 @@ export const ESCROW_STATUS_LABELS: Record<EscrowStatus, string> = {
   [EscrowStatus.Settled]: "Settled",
   [EscrowStatus.Withdrawn]: "Withdrawn",
   [EscrowStatus.Cancelled]: "Cancelled",
+  [EscrowStatus.Archived]: "Archived",
 };
 
 // ---------------------------------------------------------------------------
@@ -91,6 +93,7 @@ export interface SmeCollateralCommitment {
   asset: string;
   amount: string;
   recorded_at: string;
+  updated_at: string;
 }
 
 /** Composite escrow summary returned by get_escrow_summary. */
@@ -273,6 +276,8 @@ export interface StateInconsistencyReport {
   invalid_funding_amounts: boolean;
   /** Invalid or unrecognized status value. */
   invalid_status_value: boolean;
+  /** Refund markers exist without a recorded cancellation. */
+  refund_without_cancellation: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -294,7 +299,7 @@ export type {
 // ---------------------------------------------------------------------------
 
 export const SCHEMA_VERSION = 8;
-export const CONTRACT_INTERFACE_VERSION = 1;
+export const CONTRACT_INTERFACE_VERSION = 2;
 export const MAX_INVOICE_ID_STRING_LEN = 32;
 export const MAX_ATTESTATION_APPEND_ENTRIES = 32;
 export const MAX_INVESTOR_ALLOWLIST_BATCH = 32;
@@ -421,6 +426,7 @@ export enum EscrowErrorCode {
   CancelFundingNotOpen = 141,
   RefundNotCancelled = 142,
   NoContributionToRefund = 143,
+  InvestorAlreadyRefunded = 144,
 
   // Legal-hold clear (150–152)
   LegalHoldClearRequestMissing = 150,
@@ -472,6 +478,17 @@ export enum EscrowErrorCode {
   LegalHoldGuardianNotConfigured = 211,
   LegalHoldAlreadyActive = 212,
   LegalHoldGuardianSameAsAdmin = 213,
+  ArchiveNotTerminal = 214,
+  ArchiveBlockedByUnclaimedPayouts = 215,
+  CloneNotSettled = 216,
+  CloneAmountNotPositive = 217,
+  InvalidFundingTarget = 218,
+  LegalHoldBlocksMutation = 219,
+  PartialSettleNotOpen = 220,
+  ReinvestSourceEscrowNotSettled = 221,
+  ReinvestTargetEscrowNotFunding = 222,
+  SettlementNotPositive = 223,
+  SettlementExceedsFunded = 224,
 }
 
 /** Human-readable error descriptions keyed by error code. */
@@ -556,6 +573,7 @@ export const ESCROW_ERROR_LABELS: Record<number, string> = {
   141: "Cancel funding only allowed in Open state",
   142: "Refund only allowed in Cancelled state",
   143: "No contribution to refund",
+  144: "Investor already refunded",
   150: "Legal hold clear request missing",
   151: "Legal hold clear delay not elapsed",
   152: "Legal hold clear delay overflow",
@@ -595,6 +613,17 @@ export const ESCROW_ERROR_LABELS: Record<number, string> = {
   211: "No legal-hold guardian configured",
   212: "Legal hold is already active",
   213: "Legal-hold guardian must differ from admin",
+  214: "Escrow is not in a terminal state that can be archived",
+  215: "Unclaimed investor payouts prevent archiving",
+  216: "Clone template escrow is not settled",
+  217: "Clone amount must be positive",
+  218: "Funding target must be positive",
+  219: "Legal hold blocks this mutation",
+  220: "Partial settlement is only allowed while open",
+  221: "Reinvestment source escrow is not settled",
+  222: "Reinvestment target escrow is not accepting funding",
+  223: "Settlement amount must be positive",
+  224: "Settlement amount exceeds funded principal",
 };
 
 /** Category groupings for error codes to help SDK consumers branch on categories. */
@@ -608,7 +637,7 @@ export const ESCROW_ERROR_CATEGORIES: Record<string, { range: [number, number]; 
   migration: { range: [90, 93], label: "Schema migration failure" },
   funding: { range: [100, 111], label: "Funding failure" },
   settlement: { range: [120, 129], label: "Settlement / payout failure" },
-  cancelRefund: { range: [140, 143], label: "Cancel / refund failure" },
+  cancelRefund: { range: [140, 144], label: "Cancel / refund failure" },
   legalHoldClear: { range: [150, 154], label: "Legal hold clear and terminal workflow failure" },
   beneficiary: { range: [160, 163], label: "Beneficiary / slippage / deadline failure" },
   dispute: { range: [165, 172], label: "Dispute pause / ledger safety failure" },
@@ -616,6 +645,7 @@ export const ESCROW_ERROR_CATEGORIES: Record<string, { range: [number, number]; 
   reinvestment: { range: [181, 185], label: "Reinvestment and withdrawal authorization failure" },
   compliance: { range: [205, 206], label: "Compliance and rate limiting failure" },
   legalHoldActivation: { range: [207, 213], label: "Legal hold activation failure" },
+  lifecycleGuards: { range: [214, 224], label: "Archival and lifecycle guard failure" },
 };
 
 /**

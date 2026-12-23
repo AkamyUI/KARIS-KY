@@ -928,6 +928,16 @@ impl LiquifactEscrow {
             .instance()
             .get(&DataKey::UniqueFunderCount)
             .unwrap_or(0);
+        let refunded_investor_count: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RefundedInvestorCount)
+            .unwrap_or(0);
+        let funding_cancelled: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::FundingCancelled)
+            .unwrap_or(false);
         let ledger_timestamp = env.ledger().timestamp();
 
         // Check each invariant.
@@ -1542,8 +1552,10 @@ impl LiquifactEscrow {
 
     /// Return an investor's recorded principal when the escrow is **cancelled** (status 4).
     ///
-    /// Requires `investor` auth. Zeroes [`DataKey::InvestorContribution`] after transfer so a
-    /// second call fails with [`EscrowError::NoContributionToRefund`].
+    /// Requires `investor` auth. Zeroes [`DataKey::InvestorContribution`] and records
+    /// [`DataKey::InvestorRefunded`] before transfer. A repeat call fails with
+    /// [`EscrowError::InvestorAlreadyRefunded`]; an investor with no contribution fails with
+    /// [`EscrowError::NoContributionToRefund`].
     ///
     /// # Errors
     /// Emits typed [`EscrowError`] codes when the escrow is not cancelled, the investor has no
@@ -1613,6 +1625,12 @@ impl LiquifactEscrow {
             amount,
         }
         .publish(&env);
+
+        // ── Post-refund custody assertion ──
+        // After refunding, verify the contract balance still covers remaining investor liabilities.
+        // For cancelled escrows, we ensure balance >= funded_amount - distributed_principal (all refunds).
+        // We use a 0 yield basis and 0 fee for cancelled escrows (no yield distribution in cancelled state).
+        Self::assert_custody_sufficient_for_liability(&env, 0, 0, 0);
     }
 
     /// Whether an investor has already received a refund in a cancelled escrow.

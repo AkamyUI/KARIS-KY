@@ -92,7 +92,7 @@ stellar contract invoke --network testnet --id <CONTRACT_ID> -- get_legal_hold
 stellar contract invoke --network testnet --id <CONTRACT_ID> -- get_funding_deadline
 
 # Expected output:
-# status: 0 (open), status: 1 (funded), status: 2 (settled), status: 3 (withdrawn/cancelled)
+# status: 0 (open), 1 (funded), 2 (settled), 3 (withdrawn), 4 (cancelled), 5 (archived)
 ```
 
 ---

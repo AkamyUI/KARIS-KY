@@ -4,6 +4,10 @@
 **Date:** 2026-08-27
 **Refs:** `escrow/src/lib.rs` — `LiquifactEscrow::fund_batch`, `MAX_FUND_BATCH`, `DataKey::FundingCloseSnapshot`; `escrow/src/tests/funding.rs` — batch funding tests; Issue #340 (DOCS-009)
 
+> **Superseded details:** ADR-011 establishes `batch_fund` as the canonical entrypoint and
+> `fund_batch` as its deprecated compatibility alias. Batch failures roll back all state and
+> events; this ADR's older partial-failure wording is no longer accurate.
+
 ---
 
 ## Context
@@ -33,8 +37,8 @@ pub fn fund_batch(env: Env, entries: Vec<(Address, i128)>) -> InvoiceEscrow
 **Semantics:**
 - Each entry is processed sequentially in order.
 - Each entry undergoes **full per-investor validation** (auth, caps, allowlist, legal hold, maturity, etc.), as if it had been submitted via individual `fund` calls.
-- If any entry fails validation, the entire batch call fails **without corrupting prior entries**; the contract state remains consistent up to the last successful entry before the error.
-- **Exactly one** `EscrowFunded` event is emitted per entry (identical to single-fund semantics).
+- If any entry fails validation, Soroban transaction atomicity rolls back the entire batch, including all prior entries in that call.
+- **Exactly one** `EscrowFunded` event is emitted per entry (identical to single-fund semantics), plus one `BatchFundCompleted` summary after all entries succeed.
 - If the escrow transitions from **open** (status 0) to **funded** (status 1) **within the batch**, the transition occurs at the entry that crosses the funding target, and [`DataKey::FundingCloseSnapshot`](../escrow-snapshot.md) is recorded **exactly once** for that transition. Remaining entries in the batch are processed even after the transition.
 
 ### 2. Bounded Batch Size
@@ -258,16 +262,16 @@ All batch funding tests are located in [`escrow/src/tests/funding.rs`](../../esc
 
 | Test | Purpose | Key Assertions |
 |------|---------|-----------------|
-| `test_fund_batch_rejects_empty` | Empty batch is rejected | Panics with `FundingBatchEmpty` |
-| `test_fund_batch_rejects_oversized` | Oversized batch is rejected | Panics with `FundingBatchTooLarge` |
+| `test_fund_batch_rejects_empty` | Empty batch is rejected | Returns typed `FundingBatchEmpty` |
+| `test_fund_batch_rejects_oversized` | Oversized batch is rejected | Returns typed `FundingBatchTooLarge` |
 | `test_fund_batch_equals_n_single_funds` | Batch funding is equivalent to N individual `fund` calls | Final state, contributions, and events are identical |
-| `test_fund_batch_per_investor_cap_rejection` | Per-investor cap is enforced per entry | Entry exceeding cap is rejected; prior entries remain |
+| `test_fund_batch_per_investor_cap_rejection` | Per-investor cap is enforced per entry | Entry exceeding cap rejects the entire batch; prior entries are rolled back |
 | `test_fund_batch_mid_batch_funded_transition` | Snapshot is recorded exactly at funded transition | Snapshot exists after batch; reflects correct total |
 | `test_fund_batch_duplicate_addresses` | Duplicate investor in batch accumulates contributions | Second entry of same investor is cumulative |
 | `test_fund_batch_per_investor_auth` | Each investor must authorize their entry | (Requires custom auth mock; current test uses `mock_all_auths()`) |
 | `test_fund_batch_single_entry` | Single-entry batch behaves like `fund` | Contribution and state match expected values |
 | `test_fund_batch_max_batch_size` | Batch at exactly `MAX_FUND_BATCH` is accepted | 50 entries succeed; 51st entry in separate batch |
-| `test_fund_batch_preserves_event_semantics` | One event per entry | Event count = entry count |
+| `test_fund_batch_preserves_event_semantics` | Per-entry events plus batch summary are preserved | Entry order is preserved and one summary event is emitted |
 
 ### Invariants Verified
 
